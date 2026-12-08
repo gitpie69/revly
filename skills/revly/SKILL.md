@@ -10,10 +10,17 @@ Revly turns a set of documents into one self-contained HTML page. The user revie
 
 ## Running Revly
 
-Use `revly` if it is on the PATH. Otherwise run it without installing:
+Use `revly` if it is on the PATH. Otherwise, if `uv` is available, run it without installing:
 
 ```
 uvx --from git+https://github.com/gitpie69/revly@v0.1.0 revly <command> ...
+```
+
+Without uv, install it once with Python 3.11 or newer and then use `revly`. Tell the user what you install.
+
+```
+pipx install git+https://github.com/gitpie69/revly@v0.1.0
+python -m pip install git+https://github.com/gitpie69/revly@v0.1.0    # without pipx; in a virtual environment if the system Python refuses
 ```
 
 `revly --help` and `revly <command> --help` list every option.

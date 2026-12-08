@@ -36,4 +36,4 @@ packages = ["src/revly"]
 "skills/revly" = "revly/skill"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "skills", "tests", "examples", "README.md", "LICENSE", "CHANGELOG.md"]
+include = ["src", "skills", "tests", "examples", "docs", "README.md", "LICENSE", "CHANGELOG.md"]
