@@ -73,8 +73,8 @@ def need_yaml():
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 FORMATS = {".yaml": "yaml", ".yml": "yaml", ".md": "markdown", ".markdown": "markdown"}
-NAMEKEYS = ("name", "title", "label", "year")
-TITLEKEYS = ("title", "name", "label", "summary", "text", "description", "year", "id")
+NAMEKEYS = ("name", "title", "label", "key")
+TITLEKEYS = ("title", "name", "label", "heading", "summary", "text", "description")
 MISSING = object()
 OUTCOMES = {"applied": "Applied", "partly": "Partly applied", "declined": "Not applied", "question": "Question for you",
             "noted": "Noted", "side-effect": "Side effect"}
@@ -199,9 +199,10 @@ def is_attr_like(n):
 
 
 class YamlBuilder:
-    def __init__(self, fid: str, text: str, keys: Keys):
+    def __init__(self, fid: str, text: str, keys: Keys, key_fields=NAMEKEYS, title_fields=TITLEKEYS):
         need_yaml()
         self.stem, self.text, self.keys = fid, text, keys
+        self.key_fields, self.title_fields = tuple(key_fields), tuple(title_fields)
         self.lines = text.split("\n")
         self.loader = yaml.SafeLoader(text)
         self.holders: list[Holder] = []
@@ -336,7 +337,7 @@ class YamlBuilder:
                     key = self.claim(str(idn.value))
                 else:
                     part = ""
-                    for f in NAMEKEYS:
+                    for f in self.key_fields:
                         n = d.get(f)
                         if n is None:
                             continue
@@ -344,6 +345,13 @@ class YamlBuilder:
                         part = first_str(v) if isinstance(v, dict) else fmt(v)
                         if part:
                             break
+                    if not part:  # else the first short value of the item (a year, a short name)
+                        for kn_, vn_ in item.value:
+                            if is_scalar(vn_):
+                                v = self.val(vn_)
+                                if isinstance(v, (str, int, float)) and not isinstance(v, bool) and 0 < len(fmt(v)) <= 40:
+                                    part = fmt(v)
+                                    break
                     key = self.claim(f"{parent.key}/{slug(group.label or '')}/{slug(part) or 'item' + str(i + 1)}".replace("//", "/"))
                 e = Entry(key, "entry", self.stem, parent, group.label, line, parent.depth + 1)
                 e.l1, e.l2 = self.span(item)
@@ -364,16 +372,19 @@ class YamlBuilder:
         return out
 
     def pick_title(self, e: Entry, fallback: str) -> str:
+        """A title field; else the first attribute that reads as text (has a space); else the id."""
         d = e.attr_dict()
-        for f in TITLEKEYS:
+        text = lambda v: (first_str(v) if isinstance(v, dict) else v if isinstance(v, str) else "").strip()
+        for f in self.title_fields:
             v = d.get(f)
-            if isinstance(v, dict):
-                v = first_str(v)
-            if isinstance(v, str) and v.strip():
-                return v.strip()
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and f == "year":
-                return str(v)
-        return fallback
+            if text(v):
+                return text(v)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return fmt(v)
+        for name, v in d.items():
+            if name != "id" and " " in text(v):
+                return text(v)
+        return str(d["id"]) if isinstance(d.get("id"), (str, int)) else fallback
 
     def assign_comments(self, fe: Entry):
         by_line: dict[int, Holder] = {}
@@ -585,12 +596,13 @@ class TextBuilder:
 class Model:
     """The entries of a set of documents: docs maps a file id to (file name, text)."""
 
-    def __init__(self, docs: dict[str, tuple[str, str]]):
+    def __init__(self, docs: dict[str, tuple[str, str]], key_fields=None, title_fields=None):
         self.texts, self.names, self.files, self.index = {}, {}, [], {}
         keys = Keys()
+        kf, tf = key_fields or NAMEKEYS, title_fields or TITLEKEYS
         for fid, (name, text) in docs.items():
             f = fmt_of(name)
-            fe = YamlBuilder(fid, text, keys).build(name) if f == "yaml" else TextBuilder(fid, text, f, keys).build(name)
+            fe = YamlBuilder(fid, text, keys, kf, tf).build(name) if f == "yaml" else TextBuilder(fid, text, f, keys).build(name)
             fe.fmt = f
             self.texts[fid], self.names[fid] = text, name
             self.files.append(fe)
@@ -1237,7 +1249,8 @@ def cmd_build(a) -> int:
     files = [Path(p) for p in a.source]
     fids = file_ids(files)
     docs = {fid: (p.name, read_text(p)) for fid, p in zip(fids, files)}
-    model = Model(docs)
+    fields = {"key_fields": a.key_fields or None, "title_fields": a.title_fields or None}
+    model = Model(docs, **fields)
     base = prev_fb = responses = notes = None
     if a.base_ref or a.base_dir:
         bdocs = {}
@@ -1245,7 +1258,7 @@ def cmd_build(a) -> int:
             t = git_show(a.base_ref, p) if a.base_ref else (read_text(Path(a.base_dir) / p.name) if (Path(a.base_dir) / p.name).is_file() else None)
             if t is not None:
                 bdocs[fid] = (p.name, t)
-        base = Model(bdocs)
+        base = Model(bdocs, **fields)
     if a.feedback:
         prev_fb = load_feedback(a.feedback)
         if base and prev_fb.get("source_sha") and prev_fb["source_sha"] != sha_of(base.texts):
@@ -1526,6 +1539,10 @@ def main(argv: list[str] | None = None) -> int:
                    "lists the reverse links under each target")
     b.add_argument("--badges", nargs="*", default=[], help="YAML fields with short values shown as badges on the "
                    "head of an entry (e.g. status priority)")
+    b.add_argument("--key-fields", nargs="*", default=[], help="YAML fields that name an item without an id, in order "
+                   f"(default: {' '.join(NAMEKEYS)}, then the item's first short value)")
+    b.add_argument("--title-fields", nargs="*", default=[], help="YAML fields that give an entry its title, in order "
+                   f"(default: {' '.join(TITLEKEYS)}, then the first attribute that reads as text)")
     b.add_argument("--strict", action="store_true", help="exit 1 when feedback has no response")
     v = sp.add_parser("verify", help="check that a page holds every value, comment and text block of the sources")
     v.add_argument("page")
