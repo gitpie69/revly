@@ -9,7 +9,7 @@ All notable changes to Revly. The format follows [Keep a Changelog](https://keep
 - **Edit text** on Markdown and text blocks; the export carries every edited document in full.
 - Rounds 2 and later: changes since the previous round (word diff, new, removed, unchanged), the earlier feedback with the author's responses, moved entries, feedback on removed entries, checks for missing responses and reasons (`--strict`).
 - Markdown and text blocks are matched between rounds by their text.
-- `--badges` and `--links` for YAML data; `--notes` for the author's notes.
+- `--badges`, `--links`, `--key-fields` and `--title-fields` for YAML data; `--notes` for the author's notes.
 - `revly verify`, `revly edited`, `revly from-md`.
 - An agent skill in the open Agent Skills format for Claude Code, OpenAI Codex and GitHub Copilot, and `revly skill install`.
 

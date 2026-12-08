@@ -107,6 +107,17 @@ class YamlComments(unittest.TestCase):
         m = yaml_model("- id: x\n  title: {en: Hello, de: Hallo}\n")
         self.assertEqual(m.index["x"].title, "Hello")
 
+    def test_titles_and_keys_without_title_fields(self):
+        m = yaml_model("- id: x\n  kind: note\n  body: Some longer text\n- year: 2024\n  body: Other text\n")
+        self.assertEqual(m.index["x"].title, "Some longer text")
+        self.assertIn("file:a/2024", m.index)
+
+    def test_key_and_title_fields(self):
+        text = "- skill: C\n  years: 5\n"
+        self.assertIn("file:a/c", yaml_model(text).index)
+        m = Model({"a": ("a.yaml", text)}, key_fields=["years"], title_fields=["years"])
+        self.assertEqual(m.index["file:a/5"].title, "5")
+
 
 class YamlOptions(unittest.TestCase):
     def test_links_are_listed_under_their_target(self):
