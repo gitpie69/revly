@@ -1,0 +1,21 @@
+# Plants of the sample garden.
+# One item per plant; the id is its key.
+
+- id: tomato
+  name: Tomato
+  sow: March  # indoors
+  spacing_cm: 50
+  status: draft
+  companions: [basil, carrot]
+- id: basil
+  name: Basil
+  # needs warmth
+  sow: April
+  spacing_cm: 25
+  status: final
+- id: carrot
+  name: Carrot
+  sow: April
+  spacing_cm: 5
+  status: final
+  companions: [tomato]

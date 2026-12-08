@@ -1,0 +1,60 @@
+# Tests and secret scan for every pull request and every push.
+name: ci
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]  # the minimum supported version and a current one
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install .
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: Build and verify the examples with the installed command
+        shell: bash
+        run: |
+          revly --version
+          revly build --id sample --title "Sample review" --source examples/*.* --out "$RUNNER_TEMP/sample-round-1.html"
+          revly verify "$RUNNER_TEMP/sample-round-1.html" --source examples/*.*
+          revly skill install --agent claude codex copilot --dir "$RUNNER_TEMP/project"
+          test -f "$RUNNER_TEMP/project/.agents/skills/revly/SKILL.md"
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # scan the whole history, not only the last commit
+      # gitleaks is pinned to one release and verified against the SHA-256 checksum published
+      # with that release (gitleaks_<version>_checksums.txt). To upgrade, change the version and the hash.
+      - name: Install gitleaks (pinned version, checksum verified)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          SHA256_LINUX: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          asset="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$asset" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$asset"
+          echo "$SHA256_LINUX  $RUNNER_TEMP/$asset" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/gitleaks"
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: Scan the history
+        run: gitleaks git --redact --verbose .
+      - name: Scan the files
+        run: gitleaks dir --redact --verbose .
