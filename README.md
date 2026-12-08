@@ -12,12 +12,12 @@ Ask the agent for a review. It builds one offline page from your files, where yo
 </picture>
 
 ## Is it for you?
-Revly fits if you write or maintain **Markdown, YAML or plain-text documents with an AI agent** (Claude Code, OpenAI Codex or GitHub Copilot): specs, guides, release notes, articles, data files. It helps when a chat is too loose for a careful review and you want to:
+Revly fits if you write or maintain **Markdown, YAML, plain-text or Word documents with an AI agent** (Claude Code, OpenAI Codex or GitHub Copilot): specs, guides, release notes, articles, data files. It helps when a chat is too loose for a careful review and you want to:
 - give feedback on every paragraph, list item or YAML entry, not one long message;
 - write the exact wording you want and get it back unchanged;
 - see in the next round what changed, and check that nothing was skipped.
 
-It is not a tool for editing together in real time, for Word or Google Docs, or for code review.
+It is not a tool for editing together in real time, for Google Docs, or for code review.
 
 ## How it works
 ```mermaid
@@ -55,8 +55,8 @@ Revly needs Python 3.11 or newer, or [uv](https://docs.astral.sh/uv/), which bri
 
 ## What you get
 - **One offline HTML file.** No server, no account, no upload. Your notes stay in the browser until you export them.
-- **Markdown, YAML and text.** Every heading, paragraph, list item, table row and YAML item is an entry you can judge.
-- **Your wording, kept whole.** **Edit text** rewrites any paragraph, list item or heading of a Markdown or text file, and the export carries the whole edited document.
+- **Markdown, YAML, text and Word.** Every heading, paragraph, list item, table row and YAML item is an entry you can judge. Word documents (`.docx`) show their text.
+- **Your wording, kept whole.** **Edit text** rewrites any paragraph, list item or heading of a Markdown, text or Word file, and the export carries the whole edited document.
 - **Rounds you can trust.** Word-level changes, your earlier feedback with the answer under it, and a check that every point got an answer.
 
 ## Documentation

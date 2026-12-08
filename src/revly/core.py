@@ -18,6 +18,10 @@ Entries per format:
             or moved item is named in the responses (`moved: {old: new}`), otherwise it shows as removed and new.
   Markdown  a section per heading; an entry per paragraph, list item, table row, code block and front matter.
   Text      an entry per paragraph (blocks separated by blank lines).
+  Word      .docx: the body as Markdown text (headings, paragraphs, list items, tables), split as Markdown. Headers,
+            footers, footnotes, comments, text boxes and images are left out; tracked changes show as accepted.
+            Edited text comes back as Markdown (<name>.docx.md); Revly never writes a Word file. Old .doc files
+            must be saved as .docx first.
   Entries of Markdown and text documents are matched between rounds by their text, so an inserted or deleted
   paragraph moves nothing; `moved` in the responses overrules a match.
 
@@ -56,6 +60,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import __version__
+from .word import WordError, docx_blocks
 
 yaml = None  # PyYAML, imported on first use
 
@@ -72,7 +77,7 @@ def need_yaml():
 
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-FORMATS = {".yaml": "yaml", ".yml": "yaml", ".md": "markdown", ".markdown": "markdown"}
+FORMATS = {".yaml": "yaml", ".yml": "yaml", ".md": "markdown", ".markdown": "markdown", ".docx": "markdown"}
 NAMEKEYS = ("name", "title", "label", "key")
 TITLEKEYS = ("title", "name", "label", "heading", "summary", "text", "description")
 MISSING = object()
@@ -83,6 +88,11 @@ MONO_BLOCKS = ("code", "row", "table-head", "front")
 
 def fmt_of(name: str) -> str:
     return FORMATS.get(Path(name).suffix.lower(), "text")
+
+
+def is_word(name: str) -> bool:
+    """A Word document: read as Markdown text, never written."""
+    return Path(name).suffix.lower() == ".docx"
 
 
 # ---------------------------------------------------------------- model
@@ -515,6 +525,32 @@ def split_blocks(lines: list[str], markdown: bool) -> list[tuple[str, int, int, 
         out.append(("para", i + 1, j, 0))
         i = j
     return out
+
+
+def md_line(s: str) -> str:
+    """A line of a Word paragraph, escaped where Markdown would read it as the start of another block."""
+    s = s.strip()
+    return "\\" + s if HEADING.match(s) or FENCE.match(s) or RULE.match(s) or ITEM.match(s) or s.startswith("|") else s
+
+
+def word_markdown(blocks: list[tuple]) -> str:
+    """The blocks of a Word document as Markdown text, a blank line between blocks."""
+    out = []
+    for b in blocks:
+        if b[0] == "heading":
+            out.append("#" * min(b[1], 6) + " " + b[2])
+        elif b[0] == "table":
+            rows = [[" ".join(c.split()).replace("|", "\\|") for c in r] for r in b[1]]
+            n = max(len(r) for r in rows)
+            line = lambda r: "| " + " | ".join(r + [""] * (n - len(r))) + " |"
+            out.append("\n".join([line(rows[0]), "|" + "---|" * n] + [line(r) for r in rows[1:]]))
+        else:
+            lines = [x for x in b[-1].split("\n") if x.strip()]
+            if b[0] == "item":
+                out.append("\n".join([b[1] + " " + lines[0].strip()] + [md_line(x) for x in lines[1:]]))
+            else:
+                out.append("\n".join(md_line(x) for x in lines))
+    return "\n\n".join(out) + "\n" if out else ""
 
 
 def plain_text(raw: str) -> str:
@@ -1051,6 +1087,11 @@ class Renderer:
         has_yaml = any(fe.fmt == "yaml" for fe in self.m.files)
         edit = ("<li><b>Edit text</b> on a paragraph, list item or heading opens its text for editing: type the wording you want. "
                 "The export carries every document you edited in full, so your wording is kept exactly.</li>") if has_text else ""
+        words = [n for n in self.m.names.values() if is_word(n)]
+        if words:
+            edit += (f"<li><b>Word documents</b> ({esc(', '.join(words))}) show their body text: headings, paragraphs, list items and tables, "
+                     "as plain text in Markdown form. Headers, footers, footnotes, comments, text boxes and images are not shown; tracked changes "
+                     "show as accepted and list levels show flat. <b>Source</b> shows this text, and edited text comes back as Markdown, not as a Word file.</li>")
         if int(self.a.round) <= 1:
             shown = []
             if has_yaml:
@@ -1144,6 +1185,7 @@ class Renderer:
         panes = [f'<section class="filepane" data-file="{esc(fe.file)}">{self.entry_html(fe)}</section>' for fe in self.m.files]
         meta = {"id": self.a.id, "title": self.a.title, "round": int(self.a.round), "source_sha": source_sha,
                 "built": dt.datetime.now().isoformat(timespec="seconds"), "files": dict(self.m.names),
+                "edit_names": {f: n + ".md" for f, n in self.m.names.items() if is_word(n)},
                 "generator": f"revly {__version__}"}
         dump = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")
         return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -1160,8 +1202,8 @@ def repo_root(start: Path) -> Path | None:
     return Path(r.stdout.strip()) if r.returncode == 0 else None
 
 
-def git_show(rev: str, path: Path) -> str | None:
-    """The file as it was in a revision, or None if it did not exist there."""
+def git_show(rev: str, path: Path) -> bytes | None:
+    """The file's bytes as they were in a revision, or None if it did not exist there."""
     p = path.resolve()
     root = repo_root(p.parent)
     if root is None:
@@ -1171,11 +1213,29 @@ def git_show(rev: str, path: Path) -> str | None:
         if b"exists on disk, but not in" in r.stderr or b"does not exist in" in r.stderr:
             return None
         raise SystemExit(f"revly: git show {rev} failed: {r.stderr.decode(errors='replace').strip()}")
-    return r.stdout.decode("utf-8").replace("\r\n", "\n")
+    return r.stdout
+
+
+def doc_text(name: str, data: bytes) -> str:
+    """A source file's text: a Word document as Markdown, any other file as UTF-8 text."""
+    suffix = Path(name).suffix.lower()
+    if suffix == ".doc":
+        raise SystemExit(f"revly: {name} is an old Word document (Word 97-2003), which Revly cannot read. Open it in Word and "
+                         f"save it as a Word Document (.docx), or convert it with LibreOffice: soffice --headless --convert-to docx \"{name}\"")
+    if is_word(name):
+        try:
+            return word_markdown(docx_blocks(data))
+        except WordError as e:
+            raise SystemExit(f"revly: {name}: {e}") from None
+    try:
+        return data.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise SystemExit(f"revly: {name} is not UTF-8 text. Revly reads YAML, Markdown and text files in UTF-8, "
+                         "and Word documents (.docx)") from None
 
 
 def read_text(p: Path) -> str:
-    return p.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    return doc_text(p.name, p.read_bytes())
 
 
 def read_data(p: str):
@@ -1255,7 +1315,12 @@ def cmd_build(a) -> int:
     if a.base_ref or a.base_dir:
         bdocs = {}
         for fid, p in zip(fids, files):
-            t = git_show(a.base_ref, p) if a.base_ref else (read_text(Path(a.base_dir) / p.name) if (Path(a.base_dir) / p.name).is_file() else None)
+            if a.base_ref:
+                data = git_show(a.base_ref, p)
+                t = doc_text(p.name, data) if data is not None else None
+            else:
+                bp = Path(a.base_dir) / p.name
+                t = read_text(bp) if bp.is_file() else None
             if t is not None:
                 bdocs[fid] = (p.name, t)
         base = Model(bdocs, **fields)
@@ -1418,6 +1483,8 @@ def cmd_edited(a) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for d in docs:
         p = out / Path(d["name"]).name
+        if p.suffix.lower() in (".docx", ".doc"):  # edited text is Markdown: never write it into a Word file name
+            p = p.with_name(p.name + ".md")
         p.write_text(d["text"], encoding="utf-8", newline="\n")
         print(f"{p}: {d.get('edits', '?')} edited entries of {d['name']}")
     return 0
@@ -1527,7 +1594,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--id", required=True, help="review id: names the feedback files and the browser storage")
     b.add_argument("--title", required=True)
     b.add_argument("--round", type=int, default=1)
-    b.add_argument("--source", nargs="+", required=True, help="the documents to review (.yaml, .yml, .md, other text)")
+    b.add_argument("--source", nargs="+", required=True, help="the documents to review (.yaml, .yml, .md, .docx, other text)")
     b.add_argument("--out", required=True, help="the page: <dir>/<id>-round-<n>.html")
     b.add_argument("--base-ref", help="git revision holding the documents the previous round showed")
     b.add_argument("--base-dir", help="folder holding those documents (instead of --base-ref)")

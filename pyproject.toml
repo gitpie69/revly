@@ -1,13 +1,13 @@
 [project]
 name = "revly"
 version = "0.1.0"
-description = "Revly: review easily. Offline review pages for YAML, Markdown and text documents, with rounds, responses and edited text."
+description = "Revly: review easily. Offline review pages for YAML, Markdown, text and Word documents, with rounds, responses and edited text."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["pyyaml>=6"]
-keywords = ["review", "documents", "feedback", "markdown", "yaml", "agent-skills"]
+keywords = ["review", "documents", "feedback", "markdown", "yaml", "docx", "agent-skills"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

@@ -369,7 +369,7 @@ function editedDocuments() {
     const lines = (RAW[file] || '').split('\n');
     const edits = byFile[file].sort((a, b) => b.t1 - a.t1);
     for (const x of edits) lines.splice(x.t1 - 1, x.t2 - x.t1 + 1, ...x.text.split('\n'));
-    return { file, name: (META.files || {})[file] || file, text: lines.join('\n'), edits: edits.length };
+    return { file, name: (META.edit_names || {})[file] || (META.files || {})[file] || file, text: lines.join('\n'), edits: edits.length };
   });
 }
 function buildFeedback() {

@@ -31,7 +31,7 @@ The JSON export, format `review-feedback/2`:
 |---|---|
 | `entries` | One per entry with feedback: `verdict`, `comment`, `attrs` (notes per YAML attribute), `edited` (the reviewer's wording) |
 | `general` | Notes not tied to an entry; `near` names the entry the reviewer was at |
-| `documents` | Every document with edited text, in full |
+| `documents` | Every document with edited text, in full. For a Word document, `name` is `<name>.docx.md` and `text` is Markdown |
 | `source_sha` | Identifies the revision the reviewer saw |
 
 The Markdown export (`.md`) holds the same content in readable form; `revly from-md` turns it back into JSON.
@@ -68,7 +68,7 @@ Keys are those of the round the feedback was given on.
 |---|---|---|
 | YAML item with an `id` | The `id` | `tomato` |
 | YAML item without one | `<file>:<parent>/<group>/<name>`, with an index when there is no name | `plants:garden/beds/north` |
-| Markdown and text | `<file>:<first words>` | `welcome:we-are-starting-a-shared-garden` |
+| Markdown, text and Word | `<file>:<first words>` | `welcome:we-are-starting-a-shared-garden` |
 | A whole file | `file:<file>` | `file:plants` |
 
 - Keep keys stable between rounds. A renamed or moved entry goes into `moved: {old: new}`; otherwise it shows as removed and new.

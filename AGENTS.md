@@ -2,7 +2,7 @@
 
 These instructions are for AI agents that change this repository. To *use* Revly in another project, see the agent skill in [`skills/revly/SKILL.md`](skills/revly/SKILL.md).
 
-- **Layout.** `src/revly/core.py`: document model (YAML, Markdown, text), round logic, page rendering, commands. `src/revly/assets/`: the page script and styles, inlined into every page. `src/revly/skill.py`: the skill commands. `skills/revly/`: the agent skill, packaged as `revly/skill`. `tests/`: `unittest` tests. `examples/`: neutral sample documents. `docs/`: the user documentation; the README stays a short introduction and quick start.
+- **Layout.** `src/revly/core.py`: document model (YAML, Markdown, text), round logic, page rendering, commands. `src/revly/word.py`: reads Word documents (`.docx`) with the standard library. `src/revly/assets/`: the page script and styles, inlined into every page. `src/revly/skill.py`: the skill commands. `skills/revly/`: the agent skill, packaged as `revly/skill`. `tests/`: `unittest` tests. `examples/`: neutral sample documents. `docs/`: the user documentation; the README stays a short introduction and quick start.
 - **Run the tests** before every commit: `uv run python -m unittest discover -s tests -v`.
 - **The page is one offline file.** No network requests, no external resources. Escape every document value.
 - **Keep the export format stable** (`review-feedback/2`). A change to it needs a new format name and a reader for the old one.

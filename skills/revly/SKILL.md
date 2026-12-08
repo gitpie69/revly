@@ -1,6 +1,6 @@
 ---
 name: revly
-description: Run a document review with Revly. Builds an offline HTML review page from YAML, Markdown or plain-text files, where the user gives a verdict, comments and their own wording per entry; then reads the exported feedback, applies it, answers every point and builds the next round with the changes shown. Use when the user wants to review documents, asks for a review page or a review round, or hands back Revly feedback files.
+description: Run a document review with Revly. Builds an offline HTML review page from YAML, Markdown, plain-text or Word (.docx) files, where the user gives a verdict, comments and their own wording per entry; then reads the exported feedback, applies it, answers every point and builds the next round with the changes shown. Use when the user wants to review documents, asks for a review page or a review round, or hands back Revly feedback files.
 license: MIT
 ---
 
@@ -57,6 +57,12 @@ python -m pip install git+https://github.com/gitpie69/revly@v0.1.0    # without 
     ```
     Fix every `PROBLEM` line; add a reason for every `NOTE` line. Then verify and hand over as in steps 4 and 5.
 11. **Repeat** until the user ends the review.
+
+## Word documents
+
+- Revly reads a `.docx` file as Markdown text and never writes one. Apply the feedback to the Word file yourself, keeping its formatting: with a library such as python-docx if one is available, or ask the user to make the changes in Word. Edited text comes back from `revly edited` as `<name>.docx.md`: carry that wording into the Word document.
+- Commit the `.docx` before each round as for any document; Revly compares the text of the two revisions.
+- An old `.doc` file stops the build. Ask the user to save it as `.docx` (Word: File > Save As > Word Document), or, if they agree, convert it with LibreOffice: `soffice --headless --convert-to docx <file>`.
 
 ## Rules
 
