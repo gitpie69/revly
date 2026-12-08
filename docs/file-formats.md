@@ -34,7 +34,7 @@ The JSON export, format `review-feedback/2`:
 | `documents` | Every document with edited text, in full. For a Word document, `name` is `<name>.docx.md` and `text` is Markdown |
 | `source_sha` | Identifies the revision the reviewer saw |
 
-The Markdown export (`.md`) holds the same content in readable form; `revly from-md` turns it back into JSON.
+The Markdown export (`.md`) holds the same content in readable form, each comment quoted with `> `; `revly from-md` turns it back into JSON.
 
 ## Responses
 YAML or JSON, one answer per point:

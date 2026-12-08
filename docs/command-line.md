@@ -44,7 +44,7 @@ revly build --id sample --title "Sample review" --round 2 --source examples/rele
 |---|---|
 | `revly build` | Builds the page of a round ([options](#revly-build)) |
 | `revly verify <page> --source <files>` | Checks that the page holds every value, comment and text block of the sources, and that no entry key is used twice |
-| `revly edited <feedback.json> --out-dir <dir>` | Writes out the documents with the reviewer's edited text; a Word document as Markdown, `<name>.docx.md` |
+| `revly edited <feedback.json> --out-dir <dir>` | Writes out the documents with the reviewer's edited text; a Word document as Markdown, `<name>.docx.md`; two documents of the same name by their file ids |
 | `revly from-md <feedback.md> --sha <source sha>` | Rebuilds the JSON export from the Markdown export when only that was saved. The sha is in the page's meta data (`<script id="meta">`) |
 | `revly skill show` · `path` · `install` | Shows the agent skill, prints its folder, or installs it ([agent skill](agent-skill.md)) |
 
@@ -66,7 +66,7 @@ revly build --id sample --title "Sample review" --round 2 --source examples/rele
 |---|---|
 | `--round <n>` | The round number |
 | `--base-ref <revision>` | The git revision holding the documents the previous round showed |
-| `--base-dir <folder>` | A folder holding those documents, instead of `--base-ref` |
+| `--base-dir <folder>` | A folder holding those documents, instead of `--base-ref`. Documents of the same name keep their folders in it, as below the folder the sources share |
 | `--feedback <files>` | The feedback of the previous round. Further files (another export, a saved draft) add the entries the first one lacks |
 | `--responses <file>` | The author's answers to that feedback |
 | `--strict` | Exit with 1 when feedback has no answer |

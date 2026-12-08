@@ -47,7 +47,7 @@ def add_parser(sp) -> None:
     i.add_argument("--agent", nargs="+", required=True, choices=sorted(PLACES), help="one or more agents")
     i.add_argument("--user", action="store_true", help="install for the user (home folder), not for one project")
     i.add_argument("--dir", default=".", help="the project folder (default: the current folder)")
-    i.add_argument("--force", action="store_true", help="replace a different skill of the same name")
+    i.add_argument("--force", action="store_true", help="also replace a folder of that name that is not a skill (a skill folder is always updated)")
     i.add_argument("--dry-run", action="store_true", help="only show what would be copied")
 
 

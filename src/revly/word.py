@@ -9,6 +9,7 @@ import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from io import BytesIO
 
 OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # the container of .doc files and of password-protected .docx files
@@ -56,7 +57,11 @@ class Docx:
         if info.file_size > MAX_PART:
             raise WordError(f"the part {name} is larger than {MAX_PART // (1024 * 1024)} MB")
         try:
-            return ET.fromstring(self.zip.read(info))
+            data = self.zip.read(info)
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError) as e:
+            raise WordError(f"the part {name} cannot be unpacked ({e})") from None
+        try:
+            return ET.fromstring(data)
         except ET.ParseError as e:
             raise WordError(f"the part {name} is not valid XML ({e})") from None
 
@@ -203,7 +208,8 @@ class Docx:
                 if t:
                     parts.append(t)
             elif c.tag == self.w + "tbl":
-                parts.extend(" ".join(self.cell_text(x).split()) for x in c.iter(self.w + "tc"))
+                parts.extend(" ".join(self.cell_text(tc).split()) for tr in c.findall(self.w + "tr")
+                             for tc in tr.findall(self.w + "tc"))
             elif local(c.tag) in ("sdt", "customXml"):
                 inner = c.find(self.w + "sdtContent") if local(c.tag) == "sdt" else c
                 if inner is not None:
@@ -254,4 +260,7 @@ class Docx:
 def docx_blocks(data: bytes) -> list[tuple]:
     """The body of a .docx file as blocks: ("heading", level, text), ("para", text), ("item", marker, text) with
     marker "-" or "<n>.", and ("table", rows) with rows a list of lists of cell texts."""
-    return Docx(data).blocks()
+    try:
+        return Docx(data).blocks()
+    except RecursionError:
+        raise WordError("the document is nested too deeply to read") from None

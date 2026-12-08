@@ -125,7 +125,7 @@ function ensureANote(row, el, focus) {
   const name = row.dataset.attr;
   if (!box) {
     box = document.createElement('div'); box.className = 'anbox';
-    box.innerHTML = '<textarea placeholder="Note on attribute ' + name.replace(/</g, '&lt;') + ' ..."></textarea>';
+    const ta = document.createElement('textarea'); ta.placeholder = 'Note on attribute ' + name + ' ...'; box.append(ta);
     row.after(box);
     $('textarea', box).addEventListener('input', ev => {
       const e = E(el.dataset.entry, true); e.attrs = e.attrs || {}; e.attrs[name] = ev.target.value;
@@ -262,7 +262,8 @@ function go(key, quiet) {
   try { localStorage.setItem(VKEY, key); } catch (e) {}
   return true;
 }
-window.addEventListener('hashchange', () => { const k = decodeURIComponent(location.hash.slice(1)); if (k) go(k); });
+function hashKey() { const h = location.hash.slice(1); try { return decodeURIComponent(h); } catch (e) { return h; } }
+window.addEventListener('hashchange', () => { const k = hashKey(); if (k) go(k); });
 function visibleEntries() { return $$('.filepane.active .entry:not(.file):not(.hidden)').filter(el => !el.closest('.collapsed:not(.entry), .entry.collapsed > .ebody') || true); }
 function step(dir) {
   const list = $$('.filepane.active .entry:not(.hidden)');
@@ -398,6 +399,7 @@ function buildFeedback() {
 }
 // A fence of tildes longer than any run of tildes that starts a line of the text.
 function fence(text) { let n = 7; for (const m of text.matchAll(/^~+/gm)) n = Math.max(n, m[0].length); return '~'.repeat(n + 1); }
+const oneLine = s => String(s == null ? '' : s).split(/\s+/).join(' ').trim();
 function toMarkdown(fb) {
   const L = ['# ' + fb.title + ': feedback, round ' + fb.round, '', 'Submitted: ' + fb.submitted + ' | source: ' + (fb.source_sha || '').slice(0, 12), ''];
   L.push('Entries with feedback: ' + fb.counts.entries_with_feedback + ' | OK ' + fb.counts.ok + ' | Change ' + fb.counts.change + ' | Delete ' + fb.counts.delete + ' | Question ' + fb.counts.question + ' | general notes ' + fb.counts.general_notes, '');
@@ -406,8 +408,8 @@ function toMarkdown(fb) {
   fb.general.forEach((g, i) => L.push((i + 1) + '. [' + g.id + '] ' + g.text.replace(/\n/g, '\n   '), ''));
   L.push('## Entries', '');
   for (const x of fb.entries) {
-    L.push('### ' + x.title + (x.verdict ? '  [' + (VLABEL[x.verdict] || x.verdict) + ']' : ''), '', 'Entry: `' + x.entry + '` | ' + x.path.join(' > '), '');
-    if (x.comment) L.push(x.comment, '');
+    L.push('### ' + oneLine(x.title) + (x.verdict ? '  [' + (VLABEL[x.verdict] || x.verdict) + ']' : ''), '', 'Entry: `' + x.entry + '` | ' + x.path.map(oneLine).join(' > '), '');
+    if (x.comment) L.push(x.comment.split('\n').map(l => l ? '> ' + l : '>').join('\n'), '');
     for (const a of x.attrs) L.push('- Attribute `' + a.name + '`: ' + a.note.replace(/\n/g, ' '), '  Current value: ' + a.value.replace(/\n/g, ' / ').slice(0, 300));
     if (x.attrs.length) L.push('');
     if (typeof x.edited === 'string') { const f = fence(x.edited); L.push('Edited text:', f, x.edited, f, ''); }
@@ -436,7 +438,11 @@ function loadDraftFile(file) {
       if (d.format !== 'review-draft/1' || d.review !== META.id) throw new Error('This is not a draft of this review.');
       if (d.round !== META.round && !confirm('This draft is from round ' + d.round + ', this page is round ' + META.round + '. Load it anyway?')) return;
       if (hasAny() && !confirm('Replace the feedback in this browser with the feedback in the file?')) return;
-      S = Object.assign({ v: 1, entries: {}, general: [], submitted_at: null }, d.state); persist(); refreshAll();
+      S = Object.assign({ v: 1, entries: {}, general: [], submitted_at: null }, d.state);
+      if (!S.entries || typeof S.entries !== 'object' || Array.isArray(S.entries)) S.entries = {};
+      if (!Array.isArray(S.general)) S.general = [];
+      for (const e of Object.values(S.entries)) if (e && e.verdict && !(e.verdict in VLABEL)) delete e.verdict;
+      persist(); refreshAll();
       setStatus('Draft file loaded.');
     } catch (e) { alert('Could not load the draft: ' + e.message); }
   };
@@ -459,7 +465,7 @@ function openSubmit() {
   const noText = noTextList.length;
   const todo = $$('.entry:not(.file)').filter(el => !hasContent(E(el.dataset.entry)) && (el.dataset.chg !== 'same' || el.dataset.unrev === '1')).length;
   const escH = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  const links = noText ? '<ul class="notext">' + noTextList.map(x => '<li><a href="#' + encodeURIComponent(x.entry) + '" data-entry="' + escH(x.entry) + '">' + escH((x.path || []).slice(1).join(' > ') || x.title) + '</a> <span class="vtag ' + x.verdict + '">' + (VLABEL[x.verdict] || x.verdict) + '</span></li>').join('') + '</ul>' : '';
+  const links = noText ? '<ul class="notext">' + noTextList.map(x => '<li><a href="#' + encodeURIComponent(x.entry) + '" data-entry="' + escH(x.entry) + '">' + escH((x.path || []).slice(1).join(' > ') || x.title) + '</a> <span class="vtag ' + escH(x.verdict) + '">' + escH(VLABEL[x.verdict] || x.verdict) + '</span></li>').join('') + '</ul>' : '';
   $('.sum', d).innerHTML = '<ul><li>' + fb.counts.entries_with_feedback + ' entries with feedback (OK ' + fb.counts.ok + ', Change ' + fb.counts.change + ', Delete ' + fb.counts.delete + ', Question ' + fb.counts.question + ')</li><li>' + fb.counts.general_notes + ' general notes</li>' +
     (fb.documents ? '<li>' + fb.counts.edited_entries + ' edited texts in ' + fb.documents.length + ' document' + (fb.documents.length > 1 ? 's' : '') + '</li>' : '') +
     (todo ? '<li>' + todo + ' entries without verdict or comment (they count as "no comment")</li>' : '') +
@@ -506,7 +512,7 @@ function init() {
   const topH = () => { document.documentElement.style.setProperty('--topH', $('#top').offsetHeight + 'px'); stickyLater(); };
   topH(); stickyLayout(); window.addEventListener('resize', topH); new ResizeObserver(topH).observe($('#top'));
   $('#main').addEventListener('click', stickyLater);
-  let k = decodeURIComponent(location.hash.slice(1));
+  let k = hashKey();
   if (!k) { try { k = localStorage.getItem(VKEY) || ''; } catch (e) {} }
   if (!(k && go(k, true))) showFile($('.filepane').dataset.file);
   if (storageOK && hasAny()) setStatus('Draft restored from this browser (' + Object.keys(S.entries).length + ' entries, ' + S.general.filter(g => filled(g.text)).length + ' general notes).');

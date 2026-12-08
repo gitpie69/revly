@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from revly.core import Model, doc_text, main, split_blocks
+from revly.core import Model, doc_text, main, split_word
 from revly.word import WordError, docx_blocks
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -107,22 +107,41 @@ class Reading(unittest.TestCase):
                   p("sub restarts", num=("2", "1")), p("five", num=("3", "0")), p("no list", num=("0", "0")))
         self.assertEqual(text, "- dot\n\n- by style\n\n1. one\n\n1. sub\n\n2. sub again\n\n2. two\n\n1. sub restarts\n\n"
                                "5. five\n\nno list\n")
-        blocks = split_blocks(text.split("\n"), True)
+        blocks = split_word(text.split("\n"))
         self.assertEqual([b[0] for b in blocks], ["item"] * 8 + ["para"])
 
     def test_tables(self):
         text = md(table([p("Name"), p("Note")], [p("a|b"), p("first") + p("second")],
                         [p("nested"), table([p("x"), p("y")])], [p("short")]))
         self.assertEqual(text, "| Name | Note |\n|---|---|\n| a\\|b | first / second |\n| nested | x / y |\n| short |  |\n")
-        blocks = split_blocks(text.split("\n"), True)
+        blocks = split_word(text.split("\n"))
         self.assertEqual([b[0] for b in blocks], ["table-head", "row", "row", "row"])
 
-    def test_text_that_looks_like_markdown_stays_one_paragraph(self):
-        text = md(p("# not a heading"), p("- not a list"), p("---"), p("| not a table"), p("```"),
+    def test_every_paragraph_is_one_block_without_escapes_for_typed_numbers(self):
+        text = md(p("# not a heading"), p("1. Introduction"), p("- typed dash"), p("---"), p("| not a table"), p("```"),
                   p('<w:r><w:t>first line</w:t><w:br/><w:t>1. second line</w:t></w:r>'))
-        blocks = split_blocks(text.split("\n"), True)
-        self.assertEqual([b[0] for b in blocks], ["para"] * 6)
+        blocks = split_word(text.split("\n"))
+        self.assertEqual([b[0] for b in blocks], ["para", "item", "item", "para", "para", "para", "para"])
         self.assertIn("\\# not a heading", text)
+        self.assertIn("\\| not a table", text)
+        self.assertIn("\n1. Introduction\n", text)  # typed numbering stays as it is
+        self.assertIn("first line\n1. second line", text)
+
+    def test_nested_tables_give_each_cell_once(self):
+        text = md(table([p("a"), table([p("b"), table([p("deep")])])]))
+        self.assertEqual(text.count("deep"), 1)
+
+    def test_damaged_and_deeply_nested_documents_give_a_message(self):
+        data = bytearray(docx(p("x" * 2000)))
+        k = data.find(b"word/document.xml") + len("word/document.xml") + 40  # inside the compressed part
+        data[k:k + 40] = b"\xff" * 40
+        with self.assertRaises(SystemExit) as c:
+            doc_text("x.docx", bytes(data))
+        self.assertIn("x.docx:", str(c.exception))
+        deep = "<w:sdt><w:sdtContent>" * 3000 + p("x") + "</w:sdtContent></w:sdt>" * 3000
+        with self.assertRaises(SystemExit) as c:
+            doc_text("d.docx", docx(deep))
+        self.assertIn("nested too deeply", str(c.exception))
 
     def test_content_controls_and_no_styles_or_numbering(self):
         text = doc_text("d.docx", docx('<w:sdt><w:sdtContent>' + p("inside") + "</w:sdtContent></w:sdt>",
