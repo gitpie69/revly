@@ -29,6 +29,7 @@ function clean(state) {
     if (!e || typeof e !== 'object') { delete t.entries[k]; continue; }
     e.attrs = bare(e.attrs);
     if (e.verdict && !Object.hasOwn(VLABEL, e.verdict)) e.verdict = null;
+    if (typeof e.orig !== 'string') delete e.orig;
   }
   t.general = Array.isArray(t.general) ? t.general.filter(g => g && typeof g.text === 'string') : [];
   return t;
@@ -113,9 +114,10 @@ function ensureComment(el, focus) {
   if (focus) ta.focus();
 }
 /* ---------- edit text ---------- */
-// The text of a block as it is in the file (lines t1..t2); an edit is kept only while it differs from it.
+// The text of a block as it is in the file (lines t1..t2); an edit is kept only while it differs from it, together
+// with that text (orig), so that it is never put into a document that says something else by now.
 function original(el) { return (own(RAW, el.dataset.file) || '').split('\n').slice(+el.dataset.t1 - 1, +el.dataset.t2).join('\n'); }
-function dropEdit(key) { const e = E(key); if (e && 'edit' in e) { e.edit = undefined; delete e.edit; } }
+function dropEdit(key) { const e = E(key); if (e) { delete e.edit; delete e.orig; } }
 function ensureEdit(el, focus) {
   const fb = $(':scope > .ebody > .fb', el);
   let box = $(':scope > .ebody > .edbox', el);
@@ -126,7 +128,7 @@ function ensureEdit(el, focus) {
     const ta = $('textarea', box);
     ta.addEventListener('input', () => {
       const key = el.dataset.entry;
-      if (ta.value === original(el)) dropEdit(key); else E(key, true).edit = ta.value;
+      if (ta.value === original(el)) dropEdit(key); else Object.assign(E(key, true), { edit: ta.value, orig: original(el) });
       tidy(key); persist(); paint(el); counters(); edState(el);
     });
   }
@@ -450,29 +452,46 @@ function saveDraftFile() {
   unsavedToFile = 0; lastFileSave = hhmm(); $('#savedraft').classList.remove('nag');
   setStatus('Draft file downloaded at ' + lastFileSave + '. Keep it next to the review page.');
 }
-// Take over a draft written on another version of the page. Feedback on entries this page does not have moves to
-// the general feedback, so that the export still carries it.
-function adopt(state) {
-  S = clean(state); delete S.title; delete S.saved;
-  const keys = new Set($$('.entry').map(el => el.dataset.entry));
-  let moved = 0;
+// Take over a draft, perhaps written on another version of the documents (sha: their source_sha, where known).
+// Feedback on entries this page does not have, and edits of texts that have changed since, move to the general
+// feedback: the export still carries them, and no document gets an old wording back.
+function adopt(state, sha) {
+  S = clean(state); delete S.title; delete S.saved; S.settled = true;
+  const els = new Map($$('.entry').map(el => [el.dataset.entry, el]));
+  let gone = 0, changed = 0;
+  const move = (key, why, out) => S.general.push({ id: 'g' + Date.now().toString(36) + 'm' + (gone + changed), t: new Date().toISOString(),
+    ctx: els.has(key) ? key : null, text: 'On the entry "' + key + '", ' + why + ':\n' + out.join('\n') });
+  const wording = e => 'Edited text:\n' + (e.edit || '(text removed)');
   for (const key of Object.keys(S.entries)) {
-    if (keys.has(key)) continue;
-    const e = S.entries[key], out = [];
+    const e = S.entries[key], el = els.get(key), out = [];
+    if (el) {
+      if (!edited(e)) continue;
+      const text = el.dataset.text === '1' ? original(el) : null;
+      const from = e.orig === undefined && sha === META.source_sha ? text : e.orig;
+      if (text !== null && from === text) continue;
+      if (e.edit !== text) { changed++; move(key, 'whose text ' + (e.orig === undefined ? 'may have' : 'has') + ' changed since this edit', [wording(e)]); }
+      dropEdit(key); tidy(key);
+      continue;
+    }
     if (e.verdict && e.verdict !== 'ok') out.push('Verdict: ' + VLABEL[e.verdict]);
     if (filled(e.comment)) out.push(e.comment.trim());
     for (const [name, note] of Object.entries(e.attrs)) if (filled(note)) out.push('Attribute ' + name + ': ' + note.trim());
-    if (edited(e)) out.push('Edited text:\n' + (e.edit || '(text removed)'));
+    if (edited(e)) out.push(wording(e));
     delete S.entries[key];
-    if (!out.length) continue;
-    moved++;
-    S.general.push({ id: 'g' + Date.now().toString(36) + 'm' + moved, t: new Date().toISOString(), ctx: null,
-      text: 'On the entry "' + key + '", which is not on this page any more:\n' + out.join('\n') });
+    if (out.length) { gone++; move(key, 'which is not on this page any more', out); }
   }
   persist(); refreshAll();
-  return moved ? ' ' + moved + (moved > 1 ? ' entries are' : ' entry is') + ' not on this page any more: see General feedback.' : '';
+  // The status line is overwritten by the next autosave: this stays until it is closed.
+  const box = $('#olddraft'), p = document.createElement('div'), ok = document.createElement('button');
+  p.textContent = ['Draft loaded.', gone ? 'Entries that are not on this page any more: ' + gone + '.' : '',
+    changed ? 'Edited texts that do not fit these documents any more: ' + changed + '.' : '',
+    gone + changed ? 'Your words on them are in the general feedback.' : ''].filter(Boolean).join(' ');
+  ok.type = 'button'; ok.className = 'btn'; ok.textContent = 'Close';
+  ok.addEventListener('click', () => { box.hidden = true; });
+  box.replaceChildren(p, ok); box.hidden = false;
 }
-// Drafts of this review id and round in this browser that were written on other documents.
+// Drafts of this review id and round in this browser that were written on other documents. They are offered until
+// the reviewer loads one or declines (S.settled, kept with the draft); a page that had none to offer never asks later.
 function otherDrafts() {
   const out = [];
   try {
@@ -487,8 +506,8 @@ function otherDrafts() {
   return out.sort((a, b) => String(b.d.saved || '').localeCompare(String(a.d.saved || ''))).slice(0, 3);
 }
 function offerDrafts() {
-  const list = otherDrafts(), box = $('#olddraft');
-  if (!list.length || hasAny()) return;
+  const list = S.settled ? [] : otherDrafts(), box = $('#olddraft');
+  if (!list.length) { S.settled = true; return; }
   const p = document.createElement('div');
   p.textContent = 'This browser holds a draft for a review with the same id and round, written on other documents or on an earlier version of these. Nothing of it is on this page yet.';
   box.append(p);
@@ -498,13 +517,12 @@ function offerDrafts() {
     b.addEventListener('click', () => {
       if (hasAny() && !confirm('Replace the feedback on this page with that draft?')) return;
       let now = d; try { now = JSON.parse(localStorage.getItem(k)) || d; } catch (e) {}
-      box.hidden = true; const more = adopt(now);
-      setStatus('Draft loaded. Check edited texts: the documents may have changed.' + more);
+      adopt(now);
     });
     box.append(b);
   }
   const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = 'Start without it';
-  no.addEventListener('click', () => { box.hidden = true; });
+  no.addEventListener('click', () => { box.hidden = true; S.settled = true; persist(); });
   box.append(no); box.hidden = false;
 }
 function loadDraftFile(file) {
@@ -516,9 +534,7 @@ function loadDraftFile(file) {
       if (d.round !== META.round && !confirm('This draft is from round ' + d.round + ', this page is round ' + META.round + '. Load it anyway?')) return;
       if (d.round === META.round && d.source_sha && d.source_sha !== META.source_sha && !confirm('This draft was written on another version of the documents. Load it anyway?')) return;
       if (hasAny() && !confirm('Replace the feedback in this browser with the feedback in the file?')) return;
-      const more = adopt(d.state);
-      $('#olddraft').hidden = true;
-      setStatus('Draft file loaded.' + more);
+      adopt(d.state, d.source_sha);
     } catch (e) { alert('Could not load the draft: ' + e.message); }
   };
   r.readAsText(file);

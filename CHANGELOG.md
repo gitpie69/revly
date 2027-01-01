@@ -19,7 +19,7 @@ The first release on [PyPI](https://pypi.org/project/revly/). From here on, the 
 - Wrong input stops with one line that names the file: an unknown outcome, a file that is no feedback file, a missing `--base-dir`, a page that would overwrite a document.
 
 ### Fixed
-- **Drafts no longer mix.** The browser kept a draft under the review id and round only, so a page of another project with the same id took it over. A draft now belongs to its documents. When the documents change, the page offers the earlier draft, and feedback on entries that are gone moves to the general feedback instead of being lost.
+- **Drafts no longer mix.** The browser kept a draft under the review id and round only, so a page of another project with the same id took it over. A draft now belongs to its documents. When the documents change, the page offers the earlier draft. Feedback on entries that are gone, and edits of texts that have changed since, move to the general feedback instead of being lost or undoing the change.
 - Revly works without git, and in git repositories under folders with letters such as `ü` on Windows.
 - A text emptied with **Edit text** counts as feedback and needs an answer.
 - Ids that are numbers (`id: 1`) match in responses and notes.

@@ -96,6 +96,15 @@ class Values(Case):
         code, out, html = self.round_two("- {id: a, v: 1}\n- {id: b, v: 1.1}\n", "- {id: a, v: 1.0}\n- {id: b, v: 1.10}\n", {}, "{}")
         self.assertEqual(html.count('data-chg="changed"'), 2, out)
 
+    def test_quoting_a_value_is_a_change(self):
+        old = "- {id: a, v: 1.10}\n- {id: b, v: [no, x]}\n- {id: c, v: {w: 01234}}\n- {id: d, v: 1}\n- {id: e, v: 1.10, l: [yes]}\n"
+        new = '- {id: a, v: "1.10"}\n- {id: b, v: ["no", x]}\n- {id: c, v: {w: "01234"}}\n- {id: d, v: "1"}\n- {id: e, v: 1.10, l: [yes]}\n'
+        code, out, html = self.round_two(old, new, {}, "{}")
+        self.assertEqual((html.count('data-chg="changed"'), html.count('data-chg="same"')), (4, 1), out)
+        self.assertIn("<del><code>1.10</code></del> <ins><code>&quot;1.10&quot;</code></ins>", html)
+        self.assertIn('<span class="chip del">no</span><span class="chip ins">&quot;no&quot;</span><span class="chip">x</span>', html)
+        self.assertEqual(run("verify", self.tmp / "t-round-2.html", "--source", self.tmp / "d.yaml")[0], 0)
+
     def test_lines_of_a_text_are_no_comments(self):
         m = Model({"d": ("d.yaml", "- id: a\n  script: |\n    run\n    # not a comment\n- id: b\n  # a comment\n  t: x\n")})
         self.assertEqual(m.index["b"].notes, [])
@@ -113,6 +122,10 @@ class Values(Case):
         m = Model({"d": ("d.md", "Garden\n======\n\nBeds and\npaths\n---\n\nText.\n\n---\n")})
         self.assertEqual([(e.kind, e.title) for e in m.files[0].walk()][1:],
                          [("section", "Garden"), ("section", "Beds and paths"), ("entry", "Text."), ("entry", "Horizontal rule")])
+
+    def test_a_line_below_a_quote_or_a_comment_is_no_underline(self):
+        m = Model({"d": ("d.md", "> A quote\n---\n\nText.\n\n<!-- note\n---\n-->\n\n> Two\n===\n")})
+        self.assertNotIn("section", [e.kind for e in m.files[0].walk()])
 
 
 class Damaged(Case):
@@ -150,6 +163,7 @@ class Damaged(Case):
         md = self.write("f.md", "# T: feedback, round 1\n\nSubmitted: 2026-01-01T10:00:00Z | source: abc\n")
         js = self.write("f.json", "{}")
         self.one_line("exists already", "from-md", md, "--sha", "abc")
+        self.one_line("exists already", "from-md", md, "--sha", "abc", "--out", js)
         self.assertEqual(js.read_text("utf-8"), "{}")
         self.one_line("is not a feedback file", "from-md", self.write("g.md", "# Notes\n"), "--sha", "abc")
         self.assertFalse((self.tmp / "g.json").exists())

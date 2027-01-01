@@ -150,9 +150,15 @@ def is_flag(v) -> bool:
 
 
 def same(a, b) -> bool:
-    """Equal and written alike: 1, 1.0 and true are three values, unlike in Python."""
-    dump = lambda v: json.dumps(v, sort_keys=True, default=str)
-    return a == b and dump(a) == dump(b)
+    """Equal and written alike: 1, 1.0, true and "1" are four values, 1.10 and "1.10" two."""
+    def tagged(v):
+        if isinstance(v, dict):
+            return {k: tagged(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return ["list", *map(tagged, v)]
+        return ["plain", str(v)] if isinstance(v, Written) else v
+    dump = lambda v: json.dumps(tagged(v), sort_keys=True, default=str)
+    return dump(a) == dump(b)
 
 
 def slug(s, n=48) -> str:
@@ -598,9 +604,10 @@ def split_blocks(lines: list[str], markdown: bool) -> list[tuple[str, int, int, 
             i = j
             continue
         j = i + 1
-        while j < n and not blank(j) and not starts(j) and not UNDERLINE.match(lines[j]):
+        titled = not t.lstrip().startswith((">", "<"))  # a line below a quote or a comment is no underline
+        while j < n and not blank(j) and not starts(j) and not (titled and UNDERLINE.match(lines[j])):
             j += 1
-        if j < n and UNDERLINE.match(lines[j]):
+        if titled and j < n and UNDERLINE.match(lines[j]):
             out.append(("heading", i + 1, j + 1, 1 if "=" in lines[j] else 2))
             j += 1
         else:
@@ -866,6 +873,13 @@ def strip(h: str) -> str:
     return re.sub(r"</?(div|dl|dt|dd)[^>]*>", " ", h)
 
 
+def telling(v, others) -> str:
+    """A single value as text; a text in quotes when the same characters stand for another value on the other side
+    (1.10 and "1.10")."""
+    alike = type(v) is str and any(fmt(x) == v and not same(x, v) for x in others)
+    return f'"{v}"' if alike else fmt(v)
+
+
 def val(new, old=MISSING) -> str:
     if old is MISSING or same(old, new):
         return plain(new)
@@ -875,12 +889,15 @@ def val(new, old=MISSING) -> str:
         return dict_html(new, old)
     if isinstance(new, list) and isinstance(old, list) and all(not isinstance(x, (dict, list)) for x in new + old):
         chips = []
+        among = lambda x, others: any(same(x, y) for y in others)
         for x in old:
-            if x not in new:
-                chips.append(f'<span class="chip del">{esc(fmt(x))}</span>')
+            if not among(x, new):
+                chips.append(f'<span class="chip del">{esc(telling(x, new))}</span>')
         for x in new:
-            chips.append(f'<span class="chip{"" if x in old else " ins"}">{esc(fmt(x))}</span>')
+            chips.append(f'<span class="chip{"" if among(x, old) else " ins"}">{esc(telling(x, old))}</span>')
         return '<div class="chips">' + "".join(chips) + "</div>"
+    if not isinstance(new, (dict, list)) and not isinstance(old, (dict, list)) and fmt(new) == fmt(old):
+        return f"<del><code>{esc(telling(old, [new]))}</code></del> <ins><code>{esc(telling(new, [old]))}</code></ins>"
     return f'<del>{strip(plain(old))}</del> <ins>{strip(plain(new))}</ins>'
 
 
@@ -1838,8 +1855,8 @@ def cmd_from_md(a) -> int:
         raise SystemExit(f"revly: {src} is not a feedback file of a review page (no line 'Submitted: ...')")
     doc = parse_feedback_md(text, a.sha, src.stem)
     out = Path(a.out) if a.out else src.with_suffix(".json")
-    if not a.out and out.exists():
-        raise SystemExit(f"revly: {out} exists already; it holds more than the Markdown copy. Use --out to write another file")
+    if out.exists():
+        raise SystemExit(f"revly: {out} exists already; an export holds more than its Markdown copy. Use --out to write a new file")
     out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"{out}: {doc['counts']}")
     return 0
