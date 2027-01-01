@@ -9,7 +9,7 @@ Paste this into your agent. It installs the skill with whatever your machine has
 
 ```text
 Install the Revly review skill in this project, as described in
-https://github.com/gitpie69/revly/blob/v1.0.0/docs/agent-skill.md#for-agents-installing-revly
+https://github.com/gitpie69/revly/blob/v1.0.1/docs/agent-skill.md#for-agents-installing-revly
 ```
 
 ## Install it yourself

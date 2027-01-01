@@ -41,7 +41,7 @@ Paste this into your agent (Claude Code, Codex or Copilot):
 
 ```text
 Install the Revly review skill in this project, as described in
-https://github.com/gitpie69/revly/blob/v1.0.0/docs/agent-skill.md#for-agents-installing-revly
+https://github.com/gitpie69/revly/blob/v1.0.1/docs/agent-skill.md#for-agents-installing-revly
 ```
 
 Then ask it: *"Let me review document.md with Revly."* Some agents only see a new skill after a restart.

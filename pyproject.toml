@@ -1,8 +1,9 @@
 [project]
 name = "revly"
-version = "1.0.0"
+version = "1.0.1"
 description = "Revly: review easily. Offline review pages for YAML, Markdown, text and Word documents, with rounds, responses and edited text."
 dynamic = ["readme"]  # README.md with absolute links for PyPI, see the end of this file
+authors = [{ name = "Ehsan Mohaimeni" }]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
