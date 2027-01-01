@@ -9,24 +9,24 @@ Paste this into your agent. It installs the skill with whatever your machine has
 
 ```text
 Install the Revly review skill in this project, as described in
-https://github.com/gitpie69/revly/blob/v0.1.0/docs/agent-skill.md#for-agents-installing-revly
+https://github.com/gitpie69/revly/blob/v1.0.0/docs/agent-skill.md#for-agents-installing-revly
 ```
 
 ## Install it yourself
 **With [uv](https://docs.astral.sh/uv/)** (recommended: it brings its own Python and installs nothing for good)
 
 ```
-uvx --from git+https://github.com/gitpie69/revly@v0.1.0 revly skill install --agent claude
+uvx revly skill install --agent claude
 ```
 
 **With pipx or pip** (Python 3.11 or newer)
 
 ```
-pipx install git+https://github.com/gitpie69/revly@v0.1.0
+pipx install revly
 revly skill install --agent claude
 ```
 
-`python -m pip install git+https://github.com/gitpie69/revly@v0.1.0` works instead of `pipx install`.
+`python -m pip install revly` works instead of `pipx install revly`.
 
 > [!TIP]
 > Use `--agent codex` or `--agent copilot` for the other agents, or name several: `--agent claude codex copilot`. Add `--user` to install the skill for all your projects.
@@ -55,7 +55,13 @@ revly skill install --agent claude
 | *"Thanks, that's it."* | Ends the review |
 
 ## Update
-Run the install again with the new release tag. A skill folder that differs from the release is replaced; one that is already the same is reported as up to date.
+Get the newest release, then install the skill again. A skill folder that differs from the release is replaced; one that is already the same is reported as up to date.
+
+| You use | Commands |
+|---|---|
+| uv | `uvx revly@latest skill install --agent claude` |
+| pipx | `pipx upgrade revly`, then `revly skill install --agent claude` |
+| pip | `python -m pip install --upgrade revly`, then `revly skill install --agent claude` |
 
 ## For agents: installing Revly
 These steps are for an AI coding agent that the user has asked to install Revly.
@@ -63,13 +69,13 @@ These steps are for an AI coding agent that the user has asked to install Revly.
 1. Find out which agent you are: `claude` (Claude Code), `codex` (OpenAI Codex) or `copilot` (GitHub Copilot).
 2. If `uv` is on the PATH, run this in the project folder:
    ```
-   uvx --from git+https://github.com/gitpie69/revly@v0.1.0 revly skill install --agent <agent>
+   uvx revly skill install --agent <agent>
    ```
 3. Otherwise check for Python 3.11 or newer. Install Revly, then the skill:
    ```
-   pipx install git+https://github.com/gitpie69/revly@v0.1.0
+   pipx install revly
    revly skill install --agent <agent>
    ```
-   Without pipx, use `python -m pip install git+https://github.com/gitpie69/revly@v0.1.0`, in a virtual environment if the system Python refuses.
+   Without pipx, use `python -m pip install revly`, in a virtual environment if the system Python refuses.
 4. Neither uv nor Python 3.11? Tell the user and suggest installing uv (https://docs.astral.sh/uv/getting-started/installation/), which brings its own Python.
 5. Tell the user what you installed and where. If your agent loads skills only at start, ask them to restart it. Then offer to start a review.

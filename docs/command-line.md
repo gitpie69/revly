@@ -7,12 +7,12 @@ The [agent skill](agent-skill.md) runs these commands for you. This page is for 
 ## Install
 | You have | Command |
 |---|---|
-| [uv](https://docs.astral.sh/uv/) | Run without installing: `uvx --from git+https://github.com/gitpie69/revly@v0.1.0 revly --help`<br>or install once: `uv tool install git+https://github.com/gitpie69/revly@v0.1.0` |
-| pipx | `pipx install git+https://github.com/gitpie69/revly@v0.1.0` |
-| Python 3.11+ and pip | `python -m pip install git+https://github.com/gitpie69/revly@v0.1.0` |
+| [uv](https://docs.astral.sh/uv/) | Run without installing: `uvx revly --help`<br>or install once: `uv tool install revly` |
+| pipx | `pipx install revly` |
+| Python 3.11+ and pip | `python -m pip install revly` |
 
-> [!WARNING]
-> Revly is not on PyPI. Always give the `git+https://...` address: `uvx revly` or `pip install revly` would look up a package of that name on PyPI, which is not this one.
+> [!NOTE]
+> `uvx revly` keeps using the version it fetched first. `uvx revly@latest` fetches the newest one, `uvx revly@1.0.0` runs exactly that one.
 
 ## A review by hand
 The [`examples/`](../examples) folder has three small documents to try it with.
