@@ -1,0 +1,32 @@
+name: Question or idea
+description: Ask how something works, tell how you use Revly, or suggest an improvement.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question or idea
+      description: What do you want to do? What did you try?
+    validations:
+      required: true
+  - type: dropdown
+    id: documents
+    attributes:
+      label: What do you review?
+      multiple: true
+      options:
+        - Markdown
+        - YAML
+        - Plain text
+        - Word (.docx)
+  - type: dropdown
+    id: agent
+    attributes:
+      label: How do you run Revly?
+      options:
+        - Claude Code
+        - OpenAI Codex
+        - GitHub Copilot
+        - Another agent
+        - By hand, on the command line
+        - I have not used it yet

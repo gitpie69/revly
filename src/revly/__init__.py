@@ -1,3 +1,3 @@
-"""Revly: review easily. Offline review pages for YAML, Markdown and text documents."""
+"""Revly: review easily. Offline review pages for YAML, Markdown, text and Word documents."""
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

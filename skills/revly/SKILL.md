@@ -13,14 +13,14 @@ Revly turns a set of documents into one self-contained HTML page. The user revie
 Use `revly` if it is on the PATH. Otherwise, if `uv` is available, run it without installing:
 
 ```
-uvx --from git+https://github.com/gitpie69/revly@v0.1.0 revly <command> ...
+uvx revly <command> ...
 ```
 
 Without uv, install it once with Python 3.11 or newer and then use `revly`. Tell the user what you install.
 
 ```
-pipx install git+https://github.com/gitpie69/revly@v0.1.0
-python -m pip install git+https://github.com/gitpie69/revly@v0.1.0    # without pipx; in a virtual environment if the system Python refuses
+pipx install revly
+python -m pip install revly    # without pipx; in a virtual environment if the system Python refuses
 ```
 
 `revly --help` and `revly <command> --help` list every option.
@@ -35,7 +35,7 @@ python -m pip install git+https://github.com/gitpie69/revly@v0.1.0    # without 
    ```
    Optional: `--notes <notes.yaml>` (your remarks per entry key), `--badges <field> ...` (short YAML fields shown on the entry heads), `--links <field> ...` (YAML fields that point to another entry's id; the page lists the reverse links).
 4. **Verify** the page: `revly verify <page> --source <files>` must report 0 problems.
-5. **Hand it over.** Give the user the path of the page and say: open it in a browser, work through the entries, use **Submit feedback** and save **both** files (`<id>-feedback-round-1.json` and `.md`) into the folder, then tell you. Everything they type is kept in their browser; **Save draft file** makes a copy. Never upload, host or paste the page anywhere: it may hold private data.
+5. **Hand it over.** Give the user the path of the page and say: open it in a browser, work through the entries, use **Submit feedback** and save **both** files (`<id>-feedback-round-1.json` and `.md`) into the folder, then tell you. Everything they type is kept in their browser; **Save draft file** makes a copy. If you build the same round again from changed documents, the new page offers them their earlier draft to load. Never upload, host or paste the page anywhere: it may hold private data.
 6. **Read the feedback** when the user says it is there. Only the `.md` came back? Rebuild the JSON: `revly from-md <file.md> --sha <source_sha>` (the sha is in the page's meta data, `<script id="meta">`).
 7. **Edited text.** If the feedback has `documents`, write them out with `revly edited <feedback.json> --out-dir <dir>` and take the user's wording as given, unless they asked for help with it.
 8. **Apply** the feedback to the documents. Keep entry keys stable: a renamed or moved YAML entry goes into `moved: {old: new}`, otherwise it shows as removed and new. Give new YAML items an `id` so their keys do not shift.
@@ -51,9 +51,7 @@ python -m pip install git+https://github.com/gitpie69/revly@v0.1.0    # without 
    Outcomes: `applied`, `partly`, `declined`, `question`, `noted`, `side-effect`. Every comment, attribute note, edit and verdict other than a plain OK needs a response. Every change nobody asked for needs a reason (a response on the entry or on a container above it). Feedback on an entry that the last page showed as removed needs `see: <key of an entry of the new page>`.
 10. **Build the next round** against the reviewed revision:
     ```
-    revly build --id <id> --title "<title>" --round 2 --source <files> --out <folder>/<id>-round-2.html \
-      --base-ref <revision of round 1> --feedback <folder>/<id>-feedback-round-1.json \
-      --responses <folder>/<id>-responses-round-1.yaml --strict
+    revly build --id <id> --title "<title>" --round 2 --source <files> --out <folder>/<id>-round-2.html --base-ref <revision of round 1> --feedback <folder>/<id>-feedback-round-1.json --responses <folder>/<id>-responses-round-1.yaml --strict
     ```
     Fix every `PROBLEM` line; add a reason for every `NOTE` line. Then verify and hand over as in steps 4 and 5.
 11. **Repeat** until the user ends the review.

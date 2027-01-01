@@ -45,6 +45,9 @@ a{color:var(--accent)}
 .btn[disabled]{opacity:.5;cursor:default}
 #status{font-size:.78rem;color:var(--muted);flex-basis:100%}
 #status.warn{color:var(--del);font-weight:600}
+#olddraft{flex-basis:100%;border:1px solid var(--accent);border-radius:8px;padding:8px 12px;font-size:.85rem}
+#olddraft[hidden]{display:none}
+#olddraft .btn{margin:4px 6px 0 0}
 #filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex-basis:100%}
 #filters .chipbtn{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:2px 11px;font-size:.84rem}
 #filters .chipbtn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}

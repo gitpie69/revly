@@ -48,9 +48,11 @@ Paragraphs are matched between rounds by their text, so an inserted paragraph sh
 ## Saving and sending
 | | |
 |---|---|
-| **Automatic** | Everything is saved in the browser as you type |
+| **Automatic** | Everything is saved in the browser as you type. The draft belongs to this review, this round and these documents |
 | **Save draft file** | A copy to keep, or to open in another browser with **Load draft file** |
 | **Submit feedback** | Downloads the two files for the author, `<id>-feedback-round-N.json` and `.md`, or writes them into a folder where the browser allows it |
+
+When a page is built again from changed documents, it starts empty and offers the earlier draft of the same review id and round, until you load it or choose **Start without it**. Load it, and your feedback is back. Points on entries that are gone are in the general feedback, and so are your edits of texts that have changed since: the page never puts an old wording into a changed text. Verdicts and comments stay on their entries, so look again at the texts that have changed.
 
 ## Keys
 | Key | Action |
@@ -84,6 +86,8 @@ Revly reads the text of a `.docx` file with Python alone; Word is not needed.
 ## Limits
 - One reviewer per page and browser. Feedback stays in the browser's local storage until it is exported or saved as a draft file.
 - **Edit text** works on Markdown, plain text and Word text, not on YAML values; comment on those instead.
+- YAML: one document per file, without tags of other programs (`!Ref`, `!!python/name`).
+- Edited documents come back with Unix line ends.
 - Markdown is split by a simple reader: nested structures inside a list item stay in that item, and HTML blocks count as paragraphs.
 
 > [!WARNING]

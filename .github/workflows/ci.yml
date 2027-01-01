@@ -14,11 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.13"]  # the minimum supported version and a current one
+        python: ["3.11", "3.13", "3.14"]  # the minimum supported version and the current ones
+        include:
+          - {os: macos-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Install
@@ -34,10 +36,23 @@ jobs:
           revly skill install --agent claude codex copilot --dir "$RUNNER_TEMP/project"
           test -f "$RUNNER_TEMP/project/.agents/skills/revly/SKILL.md"
 
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build the package and check it as PyPI does
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # scan the whole history, not only the last commit
       # gitleaks is pinned to one release and verified against the SHA-256 checksum published

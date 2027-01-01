@@ -8,17 +8,38 @@ window.addEventListener('error', ev => {
 });
 const META = JSON.parse($('#meta').textContent);
 const RAW = JSON.parse($('#raw').textContent);
-const SKEY = 'revly-draft:' + META.id + ':round-' + META.round;
+// Browsers share the storage of all local pages. A draft therefore belongs to this review, this round and these
+// documents (source_sha): a page of another project with the same id, or of changed documents, has its own.
+const DKEY = 'revly-draft:' + META.id + ':round-' + META.round;
+const SKEY = DKEY + ':' + String(META.source_sha || '').slice(0, 16);
 const VKEY = 'revly-view:' + META.id + ':round-' + META.round;
 const VERDICTS = [['ok', 'OK'], ['change', 'Change'], ['delete', 'Delete'], ['question', 'Question']];
 const VLABEL = Object.fromEntries(VERDICTS);
 
-let S = { v: 1, entries: {}, general: [], submitted_at: null };
+// Keys of entries, attributes and files come from the documents and may be called "constructor": look them up in
+// objects without inherited names.
+const bare = o => Object.assign(Object.create(null), o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+// A stored or loaded draft in the shape the page works with.
+function clean(state) {
+  const t = Object.assign({ v: 1, submitted_at: null }, state);
+  t.entries = bare(t.entries);
+  for (const k of Object.keys(t.entries)) {
+    const e = t.entries[k];
+    if (!e || typeof e !== 'object') { delete t.entries[k]; continue; }
+    e.attrs = bare(e.attrs);
+    if (e.verdict && !Object.hasOwn(VLABEL, e.verdict)) e.verdict = null;
+    if (typeof e.orig !== 'string') delete e.orig;
+  }
+  t.general = Array.isArray(t.general) ? t.general.filter(g => g && typeof g.text === 'string') : [];
+  return t;
+}
+let S = clean({});
 let storageOK = true, unsavedToFile = 0, lastFileSave = null, lastKey = null;
 
 /* ---------- state ---------- */
 function loadState() {
-  try { const t = localStorage.getItem(SKEY); if (t) S = Object.assign(S, JSON.parse(t)); }
+  try { const t = localStorage.getItem(SKEY); if (t) S = clean(JSON.parse(t)); }
   catch (e) { storageOK = false; }
 }
 let saveTimer = null;
@@ -26,7 +47,7 @@ function persist() {
   unsavedToFile++;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(SKEY, JSON.stringify(S)); setStatus('Draft autosaved in this browser at ' + hhmm() + (lastFileSave ? '' : ' - no draft file saved yet')); }
+    try { localStorage.setItem(SKEY, JSON.stringify(Object.assign({}, S, { title: META.title, saved: new Date().toISOString() }))); setStatus('Draft autosaved in this browser at ' + hhmm() + (lastFileSave ? '' : ' - no draft file saved yet')); }
     catch (e) { storageOK = false; setStatus('Browser storage is not available. Use "Save draft file" often.', true); }
     $('#savedraft').classList.toggle('nag', unsavedToFile > 25);
   }, 250);
@@ -35,10 +56,10 @@ function hhmm() { const d = new Date(); return d.toTimeString().slice(0, 5); }
 function setStatus(t, warn) { const s = $('#status'); s.textContent = t; s.classList.toggle('warn', !!warn); }
 function E(key, create) {
   let e = S.entries[key];
-  if (!e && create) e = S.entries[key] = { verdict: null, comment: '', attrs: {} };
+  if (!e && create) e = S.entries[key] = { verdict: null, comment: '', attrs: bare() };
   return e;
 }
-const filled = x => (x || '').trim().length > 0;
+const filled = x => typeof x === 'string' && x.trim().length > 0;
 const edited = e => !!e && typeof e.edit === 'string';
 function hasContent(e) { return !!e && (!!e.verdict || filled(e.comment) || Object.values(e.attrs || {}).some(filled) || edited(e)); }
 function tidy(key) { const e = S.entries[key]; if (e && !hasContent(e)) delete S.entries[key]; }
@@ -93,9 +114,10 @@ function ensureComment(el, focus) {
   if (focus) ta.focus();
 }
 /* ---------- edit text ---------- */
-// The text of a block as it is in the file (lines t1..t2); an edit is kept only while it differs from it.
-function original(el) { return (RAW[el.dataset.file] || '').split('\n').slice(+el.dataset.t1 - 1, +el.dataset.t2).join('\n'); }
-function dropEdit(key) { const e = E(key); if (e && 'edit' in e) { e.edit = undefined; delete e.edit; } }
+// The text of a block as it is in the file (lines t1..t2); an edit is kept only while it differs from it, together
+// with that text (orig), so that it is never put into a document that says something else by now.
+function original(el) { return (own(RAW, el.dataset.file) || '').split('\n').slice(+el.dataset.t1 - 1, +el.dataset.t2).join('\n'); }
+function dropEdit(key) { const e = E(key); if (e) { delete e.edit; delete e.orig; } }
 function ensureEdit(el, focus) {
   const fb = $(':scope > .ebody > .fb', el);
   let box = $(':scope > .ebody > .edbox', el);
@@ -106,7 +128,7 @@ function ensureEdit(el, focus) {
     const ta = $('textarea', box);
     ta.addEventListener('input', () => {
       const key = el.dataset.entry;
-      if (ta.value === original(el)) dropEdit(key); else E(key, true).edit = ta.value;
+      if (ta.value === original(el)) dropEdit(key); else Object.assign(E(key, true), { edit: ta.value, orig: original(el) });
       tidy(key); persist(); paint(el); counters(); edState(el);
     });
   }
@@ -128,7 +150,7 @@ function ensureANote(row, el, focus) {
     const ta = document.createElement('textarea'); ta.placeholder = 'Note on attribute ' + name + ' ...'; box.append(ta);
     row.after(box);
     $('textarea', box).addEventListener('input', ev => {
-      const e = E(el.dataset.entry, true); e.attrs = e.attrs || {}; e.attrs[name] = ev.target.value;
+      const e = E(el.dataset.entry, true); e.attrs = e.attrs || bare(); e.attrs[name] = ev.target.value;
       if (!filled(ev.target.value)) delete e.attrs[name];
       tidy(el.dataset.entry); persist(); paint(el); counters();
     });
@@ -145,7 +167,7 @@ function paint(el) {
   el.classList.toggle('has-comment', commented);
   el.classList.toggle('has-edit', edited(e));
   for (const b of $$(':scope > .ehead .vb', el)) b.setAttribute('aria-pressed', String(!!e && e.verdict === b.dataset.v));
-  for (const row of $$(':scope > .ebody > .attrs > .attr', el)) row.classList.toggle('has-note', !!e && filled((e.attrs || {})[row.dataset.attr]));
+  for (const row of $$(':scope > .ebody > .attrs > .attr', el)) row.classList.toggle('has-note', !!e && filled(own(e.attrs, row.dataset.attr)));
   const a = $('#side a[data-entry="' + cssq(key) + '"]');
   if (a) {
     const dot = $('.dot', a);
@@ -201,11 +223,11 @@ $('#main').addEventListener('click', ev => {
     ensureEdit(el, true); paint(el); counters();
   } else if (act === 'anote') {
     const row = b.closest('.attr'); const box = row.nextElementSibling;
-    if (box && box.classList.contains('anbox') && !filled(((E(key) || {}).attrs || {})[row.dataset.attr])) box.remove(); else ensureANote(row, el, true);
+    if (box && box.classList.contains('anbox') && !filled(own((E(key) || {}).attrs, row.dataset.attr))) box.remove(); else ensureANote(row, el, true);
   } else if (act === 'src') {
     let pre = $(':scope > .ebody > pre.src', el);
     if (pre) { pre.remove(); return; }
-    const lines = (RAW[el.dataset.file] || '').split('\n'), l1 = +el.dataset.l1, l2 = +el.dataset.l2;
+    const lines = (own(RAW, el.dataset.file) || '').split('\n'), l1 = +el.dataset.l1, l2 = +el.dataset.l2;
     pre = document.createElement('pre'); pre.className = 'src';
     pre.innerHTML = lines.slice(l1 - 1, l2).map((t, i) => '<span class="ln">' + (l1 + i) + '</span>' + t.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('\n');
     $(':scope > .ebody', el).prepend(pre);
@@ -361,16 +383,16 @@ function attrValue(el, name) {
 }
 // The documents with the reviewer's wording: every edited block replaces its lines (last block first).
 function editedDocuments() {
-  const byFile = {};
+  const byFile = Object.create(null);
   for (const el of $$('.entry[data-text="1"]')) {
     const e = E(el.dataset.entry); if (!edited(e)) continue;
     (byFile[el.dataset.file] = byFile[el.dataset.file] || []).push({ t1: +el.dataset.t1, t2: +el.dataset.t2, text: e.edit });
   }
   return Object.keys(byFile).map(file => {
-    const lines = (RAW[file] || '').split('\n');
+    const lines = (own(RAW, file) || '').split('\n');
     const edits = byFile[file].sort((a, b) => b.t1 - a.t1);
     for (const x of edits) lines.splice(x.t1 - 1, x.t2 - x.t1 + 1, ...x.text.split('\n'));
-    return { file, name: (META.edit_names || {})[file] || (META.files || {})[file] || file, text: lines.join('\n'), edits: edits.length };
+    return { file, name: own(META.edit_names, file) || own(META.files, file) || file, text: lines.join('\n'), edits: edits.length };
   });
 }
 function buildFeedback() {
@@ -430,6 +452,80 @@ function saveDraftFile() {
   unsavedToFile = 0; lastFileSave = hhmm(); $('#savedraft').classList.remove('nag');
   setStatus('Draft file downloaded at ' + lastFileSave + '. Keep it next to the review page.');
 }
+// Take over a draft, perhaps written on another version of the documents (sha: their source_sha, where known).
+// Feedback on entries this page does not have, and edits of texts that have changed since, move to the general
+// feedback: the export still carries them, and no document gets an old wording back.
+function adopt(state, sha) {
+  S = clean(state); delete S.title; delete S.saved; S.settled = true;
+  const els = new Map($$('.entry').map(el => [el.dataset.entry, el]));
+  let gone = 0, changed = 0;
+  const move = (key, why, out) => S.general.push({ id: 'g' + Date.now().toString(36) + 'm' + (gone + changed), t: new Date().toISOString(),
+    ctx: els.has(key) ? key : null, text: 'On the entry "' + key + '", ' + why + ':\n' + out.join('\n') });
+  const wording = e => 'Edited text:\n' + (e.edit || '(text removed)');
+  for (const key of Object.keys(S.entries)) {
+    const e = S.entries[key], el = els.get(key), out = [];
+    if (el) {
+      if (!edited(e)) continue;
+      const text = el.dataset.text === '1' ? original(el) : null;
+      const from = e.orig === undefined && sha === META.source_sha ? text : e.orig;
+      if (text !== null && from === text) continue;
+      if (e.edit !== text) { changed++; move(key, 'whose text ' + (e.orig === undefined ? 'may have' : 'has') + ' changed since this edit', [wording(e)]); }
+      dropEdit(key); tidy(key);
+      continue;
+    }
+    if (e.verdict && e.verdict !== 'ok') out.push('Verdict: ' + VLABEL[e.verdict]);
+    if (filled(e.comment)) out.push(e.comment.trim());
+    for (const [name, note] of Object.entries(e.attrs)) if (filled(note)) out.push('Attribute ' + name + ': ' + note.trim());
+    if (edited(e)) out.push(wording(e));
+    delete S.entries[key];
+    if (out.length) { gone++; move(key, 'which is not on this page any more', out); }
+  }
+  persist(); refreshAll();
+  // The status line is overwritten by the next autosave: this stays until it is closed.
+  const box = $('#olddraft'), p = document.createElement('div'), ok = document.createElement('button');
+  p.textContent = ['Draft loaded.', gone ? 'Entries that are not on this page any more: ' + gone + '.' : '',
+    changed ? 'Edited texts that do not fit these documents any more: ' + changed + '.' : '',
+    gone + changed ? 'Your words on them are in the general feedback.' : '',
+    sha === META.source_sha ? '' : 'Verdicts and comments are kept: look again at the texts that have changed.'].filter(Boolean).join(' ');
+  ok.type = 'button'; ok.className = 'btn'; ok.textContent = 'Close';
+  ok.addEventListener('click', () => { box.hidden = true; });
+  box.replaceChildren(p, ok); box.hidden = false;
+}
+// Drafts of this review id and round in this browser that were written on other documents. They are offered until
+// the reviewer loads one or declines (S.settled, kept with the draft); a page that had none to offer never asks later.
+function otherDrafts() {
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k === SKEY || (k !== DKEY && !k.startsWith(DKEY + ':'))) continue;
+      let d; try { d = JSON.parse(localStorage.getItem(k)); } catch (e) { continue; }
+      const c = clean(d), n = Object.values(c.entries).filter(hasContent).length + c.general.filter(g => filled(g.text)).length;
+      if (n) out.push({ k, d, n });
+    }
+  } catch (e) { /* no storage: nothing to offer */ }
+  return out.sort((a, b) => String(b.d.saved || '').localeCompare(String(a.d.saved || ''))).slice(0, 3);
+}
+function offerDrafts() {
+  const list = S.settled ? [] : otherDrafts(), box = $('#olddraft');
+  if (!list.length) { S.settled = true; return; }
+  const p = document.createElement('div');
+  p.textContent = 'This browser holds a draft for a review with the same id and round, written on other documents or on an earlier version of these. Nothing of it is on this page yet.';
+  box.append(p);
+  for (const { k, d, n } of list) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn';
+    b.textContent = 'Load "' + String(d.title || META.id).slice(0, 60) + '" (' + n + (n > 1 ? ' points' : ' point') + (d.saved ? ', ' + new Date(d.saved).toLocaleString() : '') + ')';
+    b.addEventListener('click', () => {
+      if (hasAny() && !confirm('Replace the feedback on this page with that draft?')) return;
+      let now = d; try { now = JSON.parse(localStorage.getItem(k)) || d; } catch (e) {}
+      adopt(now);
+    });
+    box.append(b);
+  }
+  const no = document.createElement('button'); no.type = 'button'; no.className = 'btn'; no.textContent = 'Start without it';
+  no.addEventListener('click', () => { box.hidden = true; S.settled = true; persist(); });
+  box.append(no); box.hidden = false;
+}
 function loadDraftFile(file) {
   const r = new FileReader();
   r.onload = () => {
@@ -437,24 +533,21 @@ function loadDraftFile(file) {
       const d = JSON.parse(r.result);
       if (d.format !== 'review-draft/1' || d.review !== META.id) throw new Error('This is not a draft of this review.');
       if (d.round !== META.round && !confirm('This draft is from round ' + d.round + ', this page is round ' + META.round + '. Load it anyway?')) return;
+      if (d.round === META.round && d.source_sha && d.source_sha !== META.source_sha && !confirm('This draft was written on another version of the documents. Load it anyway?')) return;
       if (hasAny() && !confirm('Replace the feedback in this browser with the feedback in the file?')) return;
-      S = Object.assign({ v: 1, entries: {}, general: [], submitted_at: null }, d.state);
-      if (!S.entries || typeof S.entries !== 'object' || Array.isArray(S.entries)) S.entries = {};
-      if (!Array.isArray(S.general)) S.general = [];
-      for (const e of Object.values(S.entries)) if (e && e.verdict && !(e.verdict in VLABEL)) delete e.verdict;
-      persist(); refreshAll();
-      setStatus('Draft file loaded.');
+      adopt(d.state, d.source_sha);
     } catch (e) { alert('Could not load the draft: ' + e.message); }
   };
   r.readAsText(file);
 }
 const hasAny = () => Object.keys(S.entries).length > 0 || S.general.some(g => filled(g.text));
 function refreshAll() {
+  $$('.anbox, .edbox').forEach(x => x.remove()); $$('.fb').forEach(x => { x.innerHTML = ''; x.hidden = true; });
   for (const el of $$('.entry')) {
     paint(el);
     const e = E(el.dataset.entry);
     if (e && filled(e.comment)) ensureComment(el, false);
-    if (e) for (const row of $$(':scope > .ebody > .attrs > .attr', el)) if (filled((e.attrs || {})[row.dataset.attr])) ensureANote(row, el, false);
+    if (e) for (const row of $$(':scope > .ebody > .attrs > .attr', el)) if (filled(own(e.attrs, row.dataset.attr))) ensureANote(row, el, false);
     if (edited(e)) ensureEdit(el, false);
   }
   counters(); applyFilter(); if ($('#gen').classList.contains('open')) renderGen();
@@ -516,6 +609,7 @@ function init() {
   if (!k) { try { k = localStorage.getItem(VKEY) || ''; } catch (e) {} }
   if (!(k && go(k, true))) showFile($('.filepane').dataset.file);
   if (storageOK && hasAny()) setStatus('Draft restored from this browser (' + Object.keys(S.entries).length + ' entries, ' + S.general.filter(g => filled(g.text)).length + ' general notes).');
+  offerDrafts();
   window.addEventListener('beforeunload', ev => { if (unsavedToFile > 0 && !storageOK) { ev.preventDefault(); ev.returnValue = ''; } });
 }
 init();

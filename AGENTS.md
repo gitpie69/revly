@@ -9,4 +9,6 @@ These instructions are for AI agents that change this repository. To *use* Revly
 - **Every element that takes feedback must export it**, and the counters and filters must count the same set. After a change to the page, build the examples, give feedback on a file, a section, an entry, an attribute and a general note, edit a text, submit, and check the JSON.
 - **Keep it generic.** No names, paths or data of real people, companies or projects in code, tests, examples or commit messages.
 - **Commits:** Conventional Commits, no attribution trailers.
-- **Documentation and CHANGELOG** change with the code they describe. On a release, update the version in `pyproject.toml`, `src/revly/__init__.py`, the install commands in `README.md`, `docs/` and `skills/revly/SKILL.md`, and `CHANGELOG.md`.
+- **Documentation and CHANGELOG** change with the code they describe.
+- **Releases.** Update the version in `pyproject.toml` and `src/revly/__init__.py`, the two links to the install steps (`blob/vX.Y.Z` in `README.md` and `docs/agent-skill.md`) and `CHANGELOG.md`. After the merge, push the tag `vX.Y.Z` on `main`: `.github/workflows/release.yml` builds, tests and publishes to PyPI. A version on PyPI can never be uploaded again, so check the branch before the tag.
+- **The README is also the project page on PyPI.** `pyproject.toml` makes its links absolute and replaces the chart. After a change to the README, look at the built text: `uv build`, then the `METADATA` file in the wheel.

@@ -29,7 +29,7 @@ The JSON export, format `review-feedback/2`:
 
 | Field | Content |
 |---|---|
-| `entries` | One per entry with feedback: `verdict`, `comment`, `attrs` (notes per YAML attribute), `edited` (the reviewer's wording) |
+| `entries` | One per entry with feedback: `verdict`, `comment`, `attrs` (notes per YAML attribute), `edited` (the reviewer's wording; empty when the text was removed) |
 | `general` | Notes not tied to an entry; `near` names the entry the reviewer was at |
 | `documents` | Every document with edited text, in full. For a Word document, `name` is `<name>.docx.md` and `text` is Markdown |
 | `source_sha` | Identifies the revision the reviewer saw |
@@ -61,14 +61,14 @@ moved:
 > [!IMPORTANT]
 > Every comment, attribute note, edit and verdict other than a plain OK needs an answer. Every change nobody asked for needs a reason: an answer on the entry or on a container above it. The build lists what is missing.
 
-Keys are those of the round the feedback was given on.
+Keys are those of the round the feedback was given on. Another outcome than these stops the build.
 
 ## Entry keys
 | Document | Key | Example |
 |---|---|---|
 | YAML item with an `id` | The `id` | `tomato` |
 | YAML item without one | `<file>:<parent>/<group>/<name>`, with an index when there is no name | `plants:garden/beds/north` |
-| Markdown, text and Word | `<file>:<first words>` | `welcome:we-are-starting-a-shared-garden` |
+| Markdown, text and Word | `<file>:<first words>`, in lower case and without accents; letters of other scripts stay | `welcome:we-are-starting-a-shared-garden` |
 | A whole file | `file:<file>` | `file:plants` |
 
 - Keep keys stable between rounds. A renamed or moved entry goes into `moved: {old: new}`; otherwise it shows as removed and new.

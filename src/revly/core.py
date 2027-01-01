@@ -48,6 +48,7 @@ import argparse
 import bisect
 import datetime as dt
 import difflib
+import glob
 import hashlib
 import os
 import html
@@ -64,17 +65,43 @@ from . import __version__
 from .word import WordError, docx_blocks
 
 yaml = None  # PyYAML, imported on first use
+YamlLoader = None  # its safe loader, which keeps numbers, dates and truth values as they are written
+
+
+class Written(str):
+    """A plain YAML value that reads differently once parsed (1.10, 01234, 12:30, yes): kept as it is written."""
+    value: object = None
 
 
 def need_yaml():
-    global yaml
+    global yaml, YamlLoader
     if yaml is None:
         try:
             import yaml as module
         except ImportError:
             raise SystemExit("revly: YAML documents need PyYAML (pip install pyyaml)")
-        yaml = module
+
+        class Loader(module.SafeLoader):
+            pass
+
+        def scalar(loader, node):
+            try:
+                v = module.SafeLoader.yaml_constructors[node.tag](loader, node)
+            except ValueError:  # looks like a date or a number and is none (2026-13-45)
+                v = node.value
+            if fmt(norm(v)) == node.value:
+                return v
+            w = Written(node.value)
+            w.value = v
+            return w
+        for tag in ("int", "float", "bool", "timestamp"):
+            Loader.add_constructor("tag:yaml.org,2002:" + tag, scalar)
+        yaml, YamlLoader = module, Loader
     return yaml
+
+
+def load_yaml(text: str):
+    return need_yaml().load(text, YamlLoader)
 
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -85,6 +112,7 @@ MISSING = object()
 OUTCOMES = {"applied": "Applied", "partly": "Partly applied", "declined": "Not applied", "question": "Question for you",
             "noted": "Noted", "side-effect": "Side effect"}
 MONO_BLOCKS = ("code", "row", "table-head", "front")
+LONG_TITLE = 160  # a longer title is cut in the head of its entry
 
 
 def fmt_of(name: str) -> str:
@@ -99,9 +127,9 @@ def is_word(name: str) -> bool:
 # ---------------------------------------------------------------- model
 def norm(v):
     if isinstance(v, (dt.date, dt.datetime)):
-        return v.isoformat()
+        return Written(v.isoformat())
     if isinstance(v, dict):
-        return {str(k): norm(x) for k, x in v.items()}
+        return {fmt(norm(k)): norm(x) for k, x in v.items()}
     if isinstance(v, list):
         return [norm(x) for x in v]
     return v
@@ -117,9 +145,37 @@ def fmt(v) -> str:
     return str(v)
 
 
+def is_flag(v) -> bool:
+    return isinstance(v, bool) or (isinstance(v, Written) and isinstance(v.value, bool))
+
+
+def identity(v) -> str:
+    """The same for values that are equal and written alike: 1, 1.0, true and "1" are four values, 1.10 and "1.10" two."""
+    def tagged(v):
+        if isinstance(v, dict):
+            return {k: tagged(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return ["list", *map(tagged, v)]
+        return ["plain", str(v)] if isinstance(v, Written) else v
+    return json.dumps(tagged(v), sort_keys=True, default=str)
+
+
+def same(a, b) -> bool:
+    return identity(a) == identity(b)
+
+
 def slug(s, n=48) -> str:
-    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode("ascii")
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:n].strip("-")
+    """Lower-case words joined by hyphens, for keys. Accents are folded (u for u with dots); letters and digits
+    without a counterpart in ASCII (other scripts) stay as they are."""
+    out: list[str] = []
+    for c in unicodedata.normalize("NFC", str(s)):
+        folded = unicodedata.normalize("NFKD", c).encode("ascii", "ignore").decode("ascii")
+        kind = unicodedata.category(c)[0]
+        if folded:
+            out.append(folded.lower())
+        elif kind in "LN" or (kind == "M" and out and not out[-1].isascii()):
+            out.append(c.lower())
+    return re.sub(r"[^a-z0-9\u0080-\U0010ffff]+", "-", "".join(out)).strip("-")[:n].strip("-")
 
 
 def first_str(d: dict) -> str:
@@ -215,8 +271,9 @@ class YamlBuilder:
         self.stem, self.text, self.keys = fid, text, keys
         self.key_fields, self.title_fields = tuple(key_fields), tuple(title_fields)
         self.lines = text.split("\n")
-        self.loader = yaml.SafeLoader(text)
+        self.loader = YamlLoader(text)
         self.holders: list[Holder] = []
+        self.literal: set[int] = set()  # lines inside a text that spans lines: a # there starts no comment
 
     def val(self, node):
         return norm(self.loader.construct_object(node, deep=True))
@@ -229,7 +286,7 @@ class YamlBuilder:
         e = node.end_mark
         l2 = e.line if e.column > 0 else e.line - 1
         l2 = min(max(l2, l1), len(self.lines) - 1)
-        while l2 > l1 and (not self.lines[l2].strip() or self.lines[l2].lstrip().startswith("#")):
+        while l2 > l1 and (not self.lines[l2].strip() or (self.lines[l2].lstrip().startswith("#") and l2 not in self.literal)):
             l2 -= 1
         return l1 + 1, l2 + 1
 
@@ -247,6 +304,7 @@ class YamlBuilder:
 
     def build_file(self, name: str) -> Entry:
         root = self.loader.get_single_node()
+        self.mark_literal(root)
         fe = Entry(f"file:{self.stem}", "file", self.stem, None, None, -1, 0)
         fe.title = name
         fe.l1, fe.l2 = 1, len(self.text.rstrip("\n").split("\n"))
@@ -269,6 +327,21 @@ class YamlBuilder:
         else:
             fe.attrs.append(Attr("value", self.val(root), root.start_mark.line, 0.5))
         return fe
+
+    def mark_literal(self, root):
+        todo, seen = [root] if root is not None else [], set()
+        while todo:
+            node = todo.pop()
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            if isinstance(node, yaml.MappingNode):
+                todo += [x for pair in node.value for x in pair]
+            elif isinstance(node, yaml.SequenceNode):
+                todo += node.value
+            else:
+                end = node.end_mark
+                self.literal.update(range(node.start_mark.line + 1, end.line + (1 if end.column > 0 else 0)))
 
     def inline_all(self, node) -> list[str]:
         """The trailing comments of a value: of its line, or of every line of a value that spans lines."""
@@ -372,7 +445,7 @@ class YamlBuilder:
                         for kn_, vn_ in item.value:
                             if is_scalar(vn_):
                                 v = self.val(vn_)
-                                if isinstance(v, (str, int, float)) and not isinstance(v, bool) and 0 < len(fmt(v)) <= 40:
+                                if isinstance(v, (str, int, float)) and not is_flag(v) and 0 < len(fmt(v)) <= 40:
                                     part = fmt(v)
                                     break
                     key = self.claim(f"{parent.key}/{slug(group.label or '')}/{slug(part) or 'item' + str(i + 1)}".replace("//", "/"))
@@ -405,7 +478,7 @@ class YamlBuilder:
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 return fmt(v)
         for name, v in d.items():
-            if name != "id" and " " in text(v):
+            if name != "id" and not isinstance(v, Written) and " " in text(v):
                 return text(v)
         return str(d["id"]) if isinstance(d.get("id"), (str, int)) else fallback
 
@@ -430,7 +503,7 @@ class YamlBuilder:
                 header = {k for k in block if k < j and lines[k].lstrip().startswith("#")}
                 break
         for n, ln in enumerate(lines):
-            if not ln.lstrip().startswith("#"):
+            if not ln.lstrip().startswith("#") or n in self.literal:
                 continue
             text = ln.strip().lstrip("#").strip()
             if not text:
@@ -445,6 +518,7 @@ class YamlBuilder:
 
 # ---- Markdown and plain text
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+UNDERLINE = re.compile(r"^ {0,3}(=+|-{2,})[ \t]*$")  # makes the paragraph above it a heading
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 ITEM = re.compile(r"^ ?(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)")
 RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
@@ -533,11 +607,24 @@ def split_blocks(lines: list[str], markdown: bool) -> list[tuple[str, int, int, 
             i = j
             continue
         j = i + 1
-        while j < n and not blank(j) and not starts(j):
+        quoted = lambda k: lines[k].lstrip().startswith((">", "<"))
+        titled = not quoted(i)  # a line below a quote or a comment is no underline
+        while j < n and not blank(j) and not starts(j) and not (titled and UNDERLINE.match(lines[j])):
+            titled = titled and not quoted(j)
             j += 1
-        out.append(("para", i + 1, j, 0))
+        if titled and j < n and UNDERLINE.match(lines[j]):
+            out.append(("heading", i + 1, j + 1, 1 if "=" in lines[j] else 2))
+            j += 1
+        else:
+            out.append(("para", i + 1, j, 0))
         i = j
     return out
+
+
+def heading_text(raw: str) -> str:
+    """The words of a heading: after the #, or above the underline."""
+    lines = raw.split("\n")
+    return (HEADING.match(raw).group(2) or "") if len(lines) == 1 else " ".join(x.strip() for x in lines[:-1])
 
 
 def md_first(s: str) -> str:
@@ -650,7 +737,7 @@ class TextBuilder:
                 while stack[-1][0] >= level:
                     stack.pop()
                 parent = stack[-1][1]
-                title = HEADING.match(lines[l1 - 1]).group(2) or ""
+                title = heading_text(raw)
                 e = Entry(self.keys.claim(f"{fid}:{slug(title, 40) or 'section'}"), "section", fid, parent, None,
                           l1 - 1, parent.depth + 1)
                 e.title = title or "(empty heading)"
@@ -751,9 +838,9 @@ def word_diff(old: str, new: str) -> str:
 def plain(v) -> str:
     if v is None:
         return '<span class="nullv">null</span>'
-    if isinstance(v, str):
+    if isinstance(v, str) and not isinstance(v, Written):
         return f'<div class="txt">{esc(v)}</div>'
-    if isinstance(v, (bool, int, float)):
+    if isinstance(v, (bool, int, float, Written)):
         return f"<code>{esc(fmt(v))}</code>"
     if isinstance(v, list):
         if all(not isinstance(x, (dict, list)) for x in v):
@@ -791,21 +878,34 @@ def strip(h: str) -> str:
     return re.sub(r"</?(div|dl|dt|dd)[^>]*>", " ", h)
 
 
+def telling(v, others: set[str]) -> str:
+    """A single value as text; a text in quotes when the same characters stand for another value on the other side
+    (1.10 and "1.10"). others: what unquoted() gives for that side."""
+    return f'"{v}"' if type(v) is str and v in others else fmt(v)
+
+
+def unquoted(values) -> set[str]:
+    return {fmt(x) for x in values if type(x) is not str}
+
+
 def val(new, old=MISSING) -> str:
-    if old is MISSING or old == new:
+    if old is MISSING or same(old, new):
         return plain(new)
-    if isinstance(new, str) and isinstance(old, str):
+    if isinstance(new, str) and isinstance(old, str) and not isinstance(new, Written) and not isinstance(old, Written):
         return f'<div class="txt">{word_diff(old, new)}</div>'
     if isinstance(new, dict) and isinstance(old, dict):
         return dict_html(new, old)
     if isinstance(new, list) and isinstance(old, list) and all(not isinstance(x, (dict, list)) for x in new + old):
         chips = []
+        before, after, plain_old, plain_new = {identity(x) for x in old}, {identity(x) for x in new}, unquoted(old), unquoted(new)
         for x in old:
-            if x not in new:
-                chips.append(f'<span class="chip del">{esc(fmt(x))}</span>')
+            if identity(x) not in after:
+                chips.append(f'<span class="chip del">{esc(telling(x, plain_new))}</span>')
         for x in new:
-            chips.append(f'<span class="chip{"" if x in old else " ins"}">{esc(fmt(x))}</span>')
+            chips.append(f'<span class="chip{"" if identity(x) in before else " ins"}">{esc(telling(x, plain_old))}</span>')
         return '<div class="chips">' + "".join(chips) + "</div>"
+    if not isinstance(new, (dict, list)) and not isinstance(old, (dict, list)) and fmt(new) == fmt(old):
+        return f"<del><code>{esc(telling(old, unquoted([new])))}</code></del> <ins><code>{esc(telling(new, unquoted([old])))}</code></ins>"
     return f'<del>{strip(plain(old))}</del> <ins>{strip(plain(new))}</ins>'
 
 
@@ -815,7 +915,7 @@ def ntext(lines: list[str]) -> str:
 
 def asks_response(x: dict) -> bool:
     """Every comment, attribute note, edit and verdict other than OK needs a response; a plain OK needs none."""
-    return bool(x.get("comment") or x.get("attrs") or x.get("edited")) or x.get("verdict") not in (None, "ok")
+    return bool(x.get("comment") or x.get("attrs")) or x.get("edited") is not None or x.get("verdict") not in (None, "ok")
 
 
 class Renderer:
@@ -924,8 +1024,8 @@ class Renderer:
         b = self.base_of(e)
         if b is None:
             return "new"
-        same = b.attr_dict() == e.attr_dict() and self.comments_of(b) == self.comments_of(e) and b.text == e.text
-        return "same" if same else "changed"
+        alike = same(b.attr_dict(), e.attr_dict()) and self.comments_of(b) == self.comments_of(e) and b.text == e.text
+        return "same" if alike else "changed"
 
     def unreviewed(self, e: Entry) -> bool:
         """Entry existed in the previous round and got no feedback there."""
@@ -975,7 +1075,7 @@ class Renderer:
         if e.text is None:
             return ""
         changed = b is not None and not removed and b.text is not None and b.text != e.text
-        if e.kind == "section" and not changed:
+        if e.kind == "section" and not changed and len(e.title) <= LONG_TITLE:
             return ""  # the heading is the title
         cls = "txt doc" + (" mono" if e.bkind in MONO_BLOCKS else "")
         return f'<div class="{cls}">{word_diff(b.text, e.text) if changed else esc(e.text)}</div>'
@@ -1004,8 +1104,8 @@ class Renderer:
                 out.append(f'<blockquote>{esc(p["comment"])}</blockquote>')
             for at in p.get("attrs", []):
                 out.append(f'<blockquote><b>On attribute <code>{esc(at["name"])}</code>:</b> {esc(at["note"])}</blockquote>')
-            if p.get("edited"):
-                out.append(f'<blockquote><b>Your wording:</b>\n{esc(p["edited"])}</blockquote>')
+            if p.get("edited") is not None:
+                out.append(f'<blockquote><b>Your wording:</b>\n{esc(p["edited"]) if p["edited"].strip() else "(text removed)"}</blockquote>')
         else:
             out.append('<div class="ph">Note from the author on this entry</div>')
         if r:
@@ -1053,7 +1153,7 @@ class Renderer:
         if e.text is not None and not removed:
             attrs.append(f'data-text="1" data-t1="{e.t1}" data-t2="{e.t2}"')
         cls = " ".join(x for x in ["entry", "file" if e.kind == "file" else "", cls_chg, "sub-changed" if sub else ""] if x)
-        title = e.title if len(e.title) <= 160 else e.title[:157] + "..."
+        title = e.title if len(e.title) <= LONG_TITLE else e.title[:LONG_TITLE - 3] + "..."
         head = f'<div class="ehead"><h3 class="etitle">{esc(title)}</h3>' + (f'<span class="eid mono">{esc(eid)}</span>' if eid and eid != e.title else "") + \
             (f'<span class="eid mono">{esc(e.raw or key)}</span>' if e.kind != "entry" or not eid else "") + self.badges(e, st, sub) + "</div>"
         body = [self.notes_html(e, old=b if (b is not None and not removed) else None)]
@@ -1203,7 +1303,7 @@ class Renderer:
                 '<button type="button" class="chipbtn" data-mode="ok" aria-pressed="false">OK</button>'
                 f'{extra}<input id="q" type="search" placeholder="Search entries" aria-label="Search entries">'
                 '<button type="button" class="btn" id="expandall">Expand all</button><button type="button" class="btn" id="collapseall">Collapse all</button></div>'
-                '<div id="status"></div></header>')
+                '<div id="status"></div><div id="olddraft" hidden></div></header>')
 
     def gen_html(self) -> str:
         hist = ""
@@ -1248,9 +1348,19 @@ class Renderer:
 
 
 # ---------------------------------------------------------------- commands
-def repo_root(start: Path) -> Path | None:
-    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=start, capture_output=True, text=True)
-    return Path(r.stdout.strip()) if r.returncode == 0 else None
+def git(cwd: Path, *args: str) -> subprocess.CompletedProcess | None:
+    """Run git in a folder; None when git is not installed."""
+    try:
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    except FileNotFoundError:
+        return None
+
+
+def folder_name(folder: Path) -> str:
+    """How the page calls its folder: its path in the git repository, else its name."""
+    r = git(folder, "rev-parse", "--show-prefix")
+    prefix = r.stdout.decode("utf-8", errors="replace").strip().rstrip("/") if r is not None and r.returncode == 0 else ""
+    return prefix or folder.name or str(folder)
 
 
 def git_show(rev: str, path: Path) -> bytes | None:
@@ -1258,17 +1368,19 @@ def git_show(rev: str, path: Path) -> bytes | None:
     if rev.startswith("-"):
         raise SystemExit(f"revly: {rev} is not a git revision")
     p = path.resolve()
-    root = repo_root(p.parent)
-    if root is None:
+    r = git(p.parent, "rev-parse", "--show-prefix")
+    if r is None:
+        raise SystemExit("revly: git was not found. Install it, or keep a copy of the earlier documents and use --base-dir")
+    if r.returncode:
         raise SystemExit(f"revly: {path} is not in a git repository (use --base-dir)")
-    spec = f"{rev}:{p.relative_to(root.resolve()).as_posix()}"
-    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=root, capture_output=True).returncode:
+    spec = f"{rev}:./{p.name}"  # relative to the file's folder
+    if git(p.parent, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").returncode:
         raise SystemExit(f"revly: git revision {rev} not found")
-    if subprocess.run(["git", "cat-file", "-e", spec], cwd=root, capture_output=True).returncode:
+    if git(p.parent, "cat-file", "-e", spec).returncode:
         return None
-    r = subprocess.run(["git", "cat-file", "blob", spec], cwd=root, capture_output=True)
+    r = git(p.parent, "cat-file", "blob", spec)
     if r.returncode != 0:
-        raise SystemExit(f"revly: git cat-file {spec} failed: {r.stderr.decode(errors='replace').strip()}")
+        raise SystemExit(f"revly: git cat-file {spec} failed: {r.stderr.decode('utf-8', errors='replace').strip()}")
     return r.stdout
 
 
@@ -1294,15 +1406,51 @@ def read_text(p: Path) -> str:
     return doc_text(p.name, p.read_bytes())
 
 
+def read_utf8(p) -> str:
+    try:
+        return Path(p).read_text("utf-8-sig")
+    except UnicodeDecodeError:
+        raise SystemExit(f"revly: {p} is not UTF-8 text; save it in UTF-8") from None
+
+
+def read_json(p):
+    try:
+        return json.loads(read_utf8(p))
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"revly: {p}: not valid JSON: {e}") from None
+
+
 def read_data(p: str):
     """A responses or notes file: JSON, or YAML (needs PyYAML)."""
-    t = Path(p).read_text("utf-8-sig")
+    if Path(p).suffix.lower() == ".json":
+        return read_json(p) or {}
     try:
-        if Path(p).suffix.lower() == ".json":
-            return json.loads(t) or {}
-        return need_yaml().safe_load(t) or {}
-    except (json.JSONDecodeError, need_yaml().YAMLError) as e:
-        raise SystemExit(f"revly: {p}: not valid {'JSON' if Path(p).suffix.lower() == '.json' else 'YAML'}: {e}") from None
+        return load_yaml(read_utf8(p)) or {}
+    except need_yaml().YAMLError as e:
+        raise SystemExit(f"revly: {p}: not valid YAML: {e}") from None
+
+
+def keyed(d, what: str) -> dict:
+    """A mapping with its keys as text: an id such as 1 is the same key in every file."""
+    if not isinstance(d or {}, dict):
+        raise SystemExit(f"revly: {what} must be a mapping ({{key: ...}})")
+    return {fmt(norm(k)): v for k, v in (d or {}).items()}
+
+
+def read_responses(p: str) -> dict:
+    d = keyed(read_data(p), f"{p}: the responses")
+    for k in d:
+        if k not in ("entries", "general", "moved"):
+            print(f"WARNING: {p}: unknown section {k} (entries, general and moved are read)", file=sys.stderr)
+    out = {"moved": {k: fmt(norm(v)) for k, v in keyed(d.get("moved"), f"{p}: moved").items()}}
+    for section in ("entries", "general"):
+        out[section] = keyed(d.get(section), f"{p}: {section}")
+        for k, x in out[section].items():
+            if not isinstance(x, dict):
+                raise SystemExit(f"revly: {p}: the response for {k} must be {{outcome: ..., text: ...}}")
+            if x.get("outcome", "noted") not in OUTCOMES:
+                raise SystemExit(f"revly: {p}: the response for {k} has the outcome {x['outcome']}; use one of: {', '.join(OUTCOMES)}")
+    return out
 
 
 def sha_of(texts: dict[str, str]) -> str:
@@ -1331,7 +1479,7 @@ def draft_entries(d: dict) -> list[dict]:
         comment = str(e.get("comment") or "").strip()
         x = {"key": key, "file": key.split(":", 1)[1] if key.startswith("file:") else "", "title": key, "path": [],
              "verdict": e.get("verdict"), "comment": comment, "attrs": attrs}
-        if e.get("edit"):
+        if isinstance(e.get("edit"), str):
             x["edited"] = e["edit"]
         if asks_response(x) or x["verdict"]:
             out.append(x)
@@ -1343,15 +1491,25 @@ def load_feedback(paths: list[str]) -> dict:
     the earlier ones lack. A saved draft file (review-draft/1) counts too: it recovers feedback an export left out."""
     merged = None
     for p in paths:
+        d = read_json(p)
+        kind = str(d.get("format") or "") if isinstance(d, dict) else ""
         try:
-            d = json.loads(Path(p).read_text("utf-8-sig"))
-        except json.JSONDecodeError as e:
-            raise SystemExit(f"revly: {p}: not valid JSON: {e}") from None
-        for x in d.get("entries") or []:  # the export names the entry "entry"; the page code reads "key"
-            if "entry" in x and "key" not in x:
-                x["key"] = x.pop("entry")
-        if d.get("format") == "review-draft/1":
-            d = {"source_sha": d.get("source_sha"), "round": d.get("round"), "general": [], "entries": draft_entries(d)}
+            if kind == "review-draft/1":
+                d = {"review": d.get("review"), "source_sha": d.get("source_sha"), "round": d.get("round"), "general": [],
+                     "entries": draft_entries(d)}
+            elif kind.startswith("review-feedback/"):
+                d["entries"], d["general"] = list(d.get("entries") or []), list(d.get("general") or [])
+                for x in d["entries"]:  # the export names the entry "entry"; the page code reads "key"
+                    if "key" not in x:
+                        x["key"] = x.pop("entry")
+                    x["key"] = str(x["key"])
+                    x["attrs"] = [{**y, "name": y["name"], "note": y["note"]} for y in x.get("attrs") or []]
+                for g in d["general"]:
+                    g["id"], g["text"] = str(g["id"]), str(g["text"])
+            else:
+                raise SystemExit(f"revly: {p} is not a feedback file or a draft file of a review page")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise SystemExit(f"revly: {p}: the feedback in this file is damaged; export it again from the page") from None
         if merged is None:
             merged = d
             continue
@@ -1367,8 +1525,31 @@ def load_feedback(paths: list[str]) -> dict:
     return merged or {}
 
 
+def source_files(args: list[str]) -> list[Path]:
+    """The documents named on the command line. Windows shells leave *.md to the program."""
+    out = []
+    for x in args:
+        p = Path(x)
+        if re.search(r"[*?[]", x) and not p.exists():
+            found = [Path(f) for f in sorted(glob.glob(x)) if Path(f).is_file()]
+            if not found:
+                raise SystemExit(f"revly: no file matches {x}")
+            out += found
+        elif p.is_dir():
+            raise SystemExit(f"revly: {x} is a folder; name its files, for example {(p / '*.md').as_posix()}")
+        else:
+            out.append(p)
+    return out
+
+
 def cmd_build(a) -> int:
-    files = [Path(p) for p in a.source]
+    files = source_files(a.source)
+    out = Path(a.out)
+    for x in [*files, *(Path(f) for f in [*(a.feedback or []), a.responses, a.notes] if f)]:
+        if x.resolve() == out.resolve():
+            raise SystemExit(f"revly: --out {a.out} would overwrite {x}; give the page a name of its own")
+    if a.base_dir and not Path(a.base_dir).is_dir():
+        raise SystemExit(f"revly: --base-dir {a.base_dir} is not a folder")
     fids = file_ids(files)
     docs = {fid: (p.name, read_text(p)) for fid, p in zip(fids, files)}
     fields = {"key_fields": a.key_fields or None, "title_fields": a.title_fields or None}
@@ -1391,24 +1572,32 @@ def cmd_build(a) -> int:
                 t = read_text(bp) if bp.is_file() else None
             if t is not None:
                 bdocs[fid] = (p.name, t)
+            else:
+                print(f"WARNING: {p.name} is not in {a.base_ref or a.base_dir}; all of it shows as new", file=sys.stderr)
         base = Model(bdocs, **fields)
     if a.feedback:
         prev_fb = load_feedback(a.feedback)
         if base and prev_fb.get("source_sha") and prev_fb["source_sha"] != sha_of(base.texts):
             print("WARNING: the base revision differs from the revision the feedback was given on.", file=sys.stderr)
+        if prev_fb.get("review") not in (None, "", a.id):
+            print(f"WARNING: the feedback belongs to the review {prev_fb['review']}, not to {a.id}.", file=sys.stderr)
+        if prev_fb.get("round") not in (None, a.round - 1):
+            print(f"WARNING: the feedback is from round {prev_fb['round']}, not from round {a.round - 1}.", file=sys.stderr)
     if a.responses:
-        responses = read_data(a.responses)
+        responses = read_responses(a.responses)
     if a.notes:
-        notes = read_data(a.notes)
-    out = Path(a.out)
+        notes = keyed(read_data(a.notes), f"{a.notes}: the notes")
     out.parent.mkdir(parents=True, exist_ok=True)
-    root = repo_root(out.parent.resolve())
-    a.folder = out.parent.resolve().relative_to(root.resolve()).as_posix() if root else out.parent.name
+    a.folder = folder_name(out.parent.resolve())
     r = Renderer(a, model, base, prev_fb, responses, notes)
     out.write_text(r.page(sha_of(model.texts)), encoding="utf-8", newline="\n")
     n = sum(1 for e in model.index.values() if e.kind != "file")
     print(f"{out}: {len(files)} files, {n} entries, {out.stat().st_size // 1024} KB")
     problems = 0
+    for k in notes or {}:
+        if k not in model.index:
+            print(f"PROBLEM: note for unknown entry {k}")
+            problems += 1
     if prev_fb is not None:
         rkeys = set((responses or {}).get("entries") or {})
         known = set(base.index) if base else set(model.index)
@@ -1510,19 +1699,21 @@ def collect(v, out: set):
 
 
 def cmd_verify(a) -> int:
-    page = Path(a.page).read_text("utf-8")
+    page = read_utf8(a.page)
     p = Text()
     p.feed(page)
     text = " ".join("".join(p.parts).split())
     problems = 0
-    files = [Path(s) for s in a.source]
+    files = source_files(a.source)
     for fid, path in zip(file_ids(files), files):
         t = read_text(path)
         if fmt_of(path.name) == "yaml":
             leaves: set[str] = set()
             try:
-                collect(need_yaml().safe_load(t), leaves)
-                collect_keys(need_yaml().compose(t), leaves)
+                node = need_yaml().compose(t)
+                if node is not None:  # an empty file has no value
+                    collect(load_yaml(t), leaves)
+                    collect_keys(node, leaves)
             except need_yaml().YAMLError as e:
                 raise SystemExit(f"revly: {path}: not valid YAML: {e}") from None
             for s in sorted(leaves):
@@ -1544,7 +1735,8 @@ def cmd_verify(a) -> int:
             continue
         lines = t.split("\n")
         for kind, l1, l2, _ in blocks_of(lines, fmt_of(path.name)):
-            s = (HEADING.match(lines[l1 - 1]).group(2) or "") if kind == "heading" else "\n".join(lines[l1 - 1:l2])
+            s = "\n".join(lines[l1 - 1:l2])
+            s = heading_text(s) if kind == "heading" else s
             n = " ".join(s.split())
             if n and n not in text:
                 print(f"MISSING text in {fid}:{l1}: {s[:100]!r}")
@@ -1558,8 +1750,10 @@ def cmd_verify(a) -> int:
 
 
 def cmd_edited(a) -> int:
-    fb = json.loads(Path(a.feedback).read_text("utf-8"))
-    docs = fb.get("documents") or []
+    fb = read_json(a.feedback)
+    docs = (fb.get("documents") or []) if isinstance(fb, dict) else None
+    if not isinstance(docs, list) or not all(isinstance(d, dict) and isinstance(d.get("name"), str) and isinstance(d.get("text"), str) for d in docs):
+        raise SystemExit(f"revly: {a.feedback} is not a feedback file of a review page")
     if not docs:
         print("no edited documents in this feedback")
         return 0
@@ -1664,8 +1858,13 @@ def parse_feedback_md(text: str, sha: str, name: str) -> dict:
 
 def cmd_from_md(a) -> int:
     src = Path(a.feedback_md)
-    doc = parse_feedback_md(src.read_text("utf-8"), a.sha, src.stem)
+    text = read_utf8(src)
+    if not re.search(r"^Submitted: \S+ \| source: ", text, re.M):
+        raise SystemExit(f"revly: {src} is not a feedback file of a review page (no line 'Submitted: ...')")
+    doc = parse_feedback_md(text, a.sha, src.stem)
     out = Path(a.out) if a.out else src.with_suffix(".json")
+    if out.exists():
+        raise SystemExit(f"revly: {out} exists already; an export holds more than its Markdown copy. Use --out to write a new file")
     out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"{out}: {doc['counts']}")
     return 0
@@ -1711,6 +1910,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--out")
     skill.add_parser(sp)
     a = ap.parse_args(argv)
+    if a.cmd == "build" and a.round < 1:
+        ap.error("--round counts from 1")
     if a.cmd == "build" and a.round > 1 and not (a.base_ref or a.base_dir):
         ap.error("round 2 and later need --base-ref or --base-dir")
     run = {"build": cmd_build, "verify": cmd_verify, "edited": cmd_edited, "from-md": cmd_from_md, "skill": skill.run}[a.cmd]
