@@ -2,6 +2,11 @@
 
 All notable changes to Revly. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2027-01-02
+
+### Changed
+- The package names its author. The program is the same as in 1.0.0.
+
 ## [1.0.0] - 2027-01-02
 
 The first release on [PyPI](https://pypi.org/project/revly/). From here on, the commands and their options, the feedback format (`review-feedback/2`) and the keys of YAML items with an `id` stay stable within 1.x. Finish a running review with the version it was started with: some keys and the place of drafts in the browser changed.
@@ -40,5 +45,6 @@ The first release on [PyPI](https://pypi.org/project/revly/). From here on, the 
 - `revly verify`, `revly edited`, `revly from-md`.
 - An agent skill in the open Agent Skills format for Claude Code, OpenAI Codex and GitHub Copilot, and `revly skill install`.
 
+[1.0.1]: https://github.com/gitpie69/revly/releases/tag/v1.0.1
 [1.0.0]: https://github.com/gitpie69/revly/releases/tag/v1.0.0
 [0.1.0]: https://github.com/gitpie69/revly/releases/tag/v0.1.0
