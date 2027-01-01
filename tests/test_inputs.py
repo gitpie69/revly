@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import time
 import unittest
 from unittest import mock
 
@@ -97,13 +98,21 @@ class Values(Case):
         self.assertEqual(html.count('data-chg="changed"'), 2, out)
 
     def test_quoting_a_value_is_a_change(self):
-        old = "- {id: a, v: 1.10}\n- {id: b, v: [no, x]}\n- {id: c, v: {w: 01234}}\n- {id: d, v: 1}\n- {id: e, v: 1.10, l: [yes]}\n"
-        new = '- {id: a, v: "1.10"}\n- {id: b, v: ["no", x]}\n- {id: c, v: {w: "01234"}}\n- {id: d, v: "1"}\n- {id: e, v: 1.10, l: [yes]}\n'
+        old = "- {id: a, v: 1.10}\n- {id: b, v: [no, x]}\n- {id: c, v: {w: 01234}}\n- {id: d, v: 1}\n- {id: e, v: 1.10, l: [yes]}\n- {id: f, v: 2024-01-05}\n"
+        new = '- {id: a, v: "1.10"}\n- {id: b, v: ["no", x]}\n- {id: c, v: {w: "01234"}}\n- {id: d, v: "1"}\n- {id: e, v: 1.10, l: [yes]}\n- {id: f, v: "2024-01-05"}\n'
         code, out, html = self.round_two(old, new, {}, "{}")
-        self.assertEqual((html.count('data-chg="changed"'), html.count('data-chg="same"')), (4, 1), out)
+        self.assertEqual((html.count('data-chg="changed"'), html.count('data-chg="same"')), (5, 1), out)
         self.assertIn("<del><code>1.10</code></del> <ins><code>&quot;1.10&quot;</code></ins>", html)
         self.assertIn('<span class="chip del">no</span><span class="chip ins">&quot;no&quot;</span><span class="chip">x</span>', html)
         self.assertEqual(run("verify", self.tmp / "t-round-2.html", "--source", self.tmp / "d.yaml")[0], 0)
+
+    def test_long_lists_build_fast(self):
+        words = [f"word{i}" for i in range(3000)]
+        text = lambda w: "- id: a\n  v:\n" + "".join(f"    - {x}\n" for x in w)
+        start = time.perf_counter()
+        code, out, html = self.round_two(text(words), text(["new", *words[1:]]), {}, "{}")
+        self.assertEqual((html.count('class="chip ins"'), html.count('class="chip del"')), (1, 1), out)
+        self.assertLess(time.perf_counter() - start, 15)  # every item against every other takes about 25 s
 
     def test_lines_of_a_text_are_no_comments(self):
         m = Model({"d": ("d.yaml", "- id: a\n  script: |\n    run\n    # not a comment\n- id: b\n  # a comment\n  t: x\n")})
@@ -124,7 +133,7 @@ class Values(Case):
                          [("section", "Garden"), ("section", "Beds and paths"), ("entry", "Text."), ("entry", "Horizontal rule")])
 
     def test_a_line_below_a_quote_or_a_comment_is_no_underline(self):
-        m = Model({"d": ("d.md", "> A quote\n---\n\nText.\n\n<!-- note\n---\n-->\n\n> Two\n===\n")})
+        m = Model({"d": ("d.md", "> A quote\n---\n\nText.\n\n<!-- note\n---\n-->\n\n> Two\n===\n\nIntro:\n> three\n---\n")})
         self.assertNotIn("section", [e.kind for e in m.files[0].walk()])
 
 

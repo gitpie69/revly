@@ -485,7 +485,8 @@ function adopt(state, sha) {
   const box = $('#olddraft'), p = document.createElement('div'), ok = document.createElement('button');
   p.textContent = ['Draft loaded.', gone ? 'Entries that are not on this page any more: ' + gone + '.' : '',
     changed ? 'Edited texts that do not fit these documents any more: ' + changed + '.' : '',
-    gone + changed ? 'Your words on them are in the general feedback.' : ''].filter(Boolean).join(' ');
+    gone + changed ? 'Your words on them are in the general feedback.' : '',
+    sha === META.source_sha ? '' : 'Verdicts and comments are kept: look again at the texts that have changed.'].filter(Boolean).join(' ');
   ok.type = 'button'; ok.className = 'btn'; ok.textContent = 'Close';
   ok.addEventListener('click', () => { box.hidden = true; });
   box.replaceChildren(p, ok); box.hidden = false;

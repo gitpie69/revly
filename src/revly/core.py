@@ -127,7 +127,7 @@ def is_word(name: str) -> bool:
 # ---------------------------------------------------------------- model
 def norm(v):
     if isinstance(v, (dt.date, dt.datetime)):
-        return v.isoformat()
+        return Written(v.isoformat())
     if isinstance(v, dict):
         return {fmt(norm(k)): norm(x) for k, x in v.items()}
     if isinstance(v, list):
@@ -149,16 +149,19 @@ def is_flag(v) -> bool:
     return isinstance(v, bool) or (isinstance(v, Written) and isinstance(v.value, bool))
 
 
-def same(a, b) -> bool:
-    """Equal and written alike: 1, 1.0, true and "1" are four values, 1.10 and "1.10" two."""
+def identity(v) -> str:
+    """The same for values that are equal and written alike: 1, 1.0, true and "1" are four values, 1.10 and "1.10" two."""
     def tagged(v):
         if isinstance(v, dict):
             return {k: tagged(x) for k, x in v.items()}
         if isinstance(v, list):
             return ["list", *map(tagged, v)]
         return ["plain", str(v)] if isinstance(v, Written) else v
-    dump = lambda v: json.dumps(tagged(v), sort_keys=True, default=str)
-    return dump(a) == dump(b)
+    return json.dumps(tagged(v), sort_keys=True, default=str)
+
+
+def same(a, b) -> bool:
+    return identity(a) == identity(b)
 
 
 def slug(s, n=48) -> str:
@@ -604,8 +607,10 @@ def split_blocks(lines: list[str], markdown: bool) -> list[tuple[str, int, int, 
             i = j
             continue
         j = i + 1
-        titled = not t.lstrip().startswith((">", "<"))  # a line below a quote or a comment is no underline
+        quoted = lambda k: lines[k].lstrip().startswith((">", "<"))
+        titled = not quoted(i)  # a line below a quote or a comment is no underline
         while j < n and not blank(j) and not starts(j) and not (titled and UNDERLINE.match(lines[j])):
+            titled = titled and not quoted(j)
             j += 1
         if titled and j < n and UNDERLINE.match(lines[j]):
             out.append(("heading", i + 1, j + 1, 1 if "=" in lines[j] else 2))
@@ -873,11 +878,14 @@ def strip(h: str) -> str:
     return re.sub(r"</?(div|dl|dt|dd)[^>]*>", " ", h)
 
 
-def telling(v, others) -> str:
+def telling(v, others: set[str]) -> str:
     """A single value as text; a text in quotes when the same characters stand for another value on the other side
-    (1.10 and "1.10")."""
-    alike = type(v) is str and any(fmt(x) == v and not same(x, v) for x in others)
-    return f'"{v}"' if alike else fmt(v)
+    (1.10 and "1.10"). others: what unquoted() gives for that side."""
+    return f'"{v}"' if type(v) is str and v in others else fmt(v)
+
+
+def unquoted(values) -> set[str]:
+    return {fmt(x) for x in values if type(x) is not str}
 
 
 def val(new, old=MISSING) -> str:
@@ -889,15 +897,15 @@ def val(new, old=MISSING) -> str:
         return dict_html(new, old)
     if isinstance(new, list) and isinstance(old, list) and all(not isinstance(x, (dict, list)) for x in new + old):
         chips = []
-        among = lambda x, others: any(same(x, y) for y in others)
+        before, after, plain_old, plain_new = {identity(x) for x in old}, {identity(x) for x in new}, unquoted(old), unquoted(new)
         for x in old:
-            if not among(x, new):
-                chips.append(f'<span class="chip del">{esc(telling(x, new))}</span>')
+            if identity(x) not in after:
+                chips.append(f'<span class="chip del">{esc(telling(x, plain_new))}</span>')
         for x in new:
-            chips.append(f'<span class="chip{"" if among(x, old) else " ins"}">{esc(telling(x, old))}</span>')
+            chips.append(f'<span class="chip{"" if identity(x) in before else " ins"}">{esc(telling(x, plain_old))}</span>')
         return '<div class="chips">' + "".join(chips) + "</div>"
     if not isinstance(new, (dict, list)) and not isinstance(old, (dict, list)) and fmt(new) == fmt(old):
-        return f"<del><code>{esc(telling(old, [new]))}</code></del> <ins><code>{esc(telling(new, [old]))}</code></ins>"
+        return f"<del><code>{esc(telling(old, unquoted([new])))}</code></del> <ins><code>{esc(telling(new, unquoted([old])))}</code></ins>"
     return f'<del>{strip(plain(old))}</del> <ins>{strip(plain(new))}</ins>'
 
 

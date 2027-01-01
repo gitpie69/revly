@@ -52,7 +52,7 @@ Paragraphs are matched between rounds by their text, so an inserted paragraph sh
 | **Save draft file** | A copy to keep, or to open in another browser with **Load draft file** |
 | **Submit feedback** | Downloads the two files for the author, `<id>-feedback-round-N.json` and `.md`, or writes them into a folder where the browser allows it |
 
-When a page is built again from changed documents, it starts empty and offers the earlier draft of the same review id and round, until you load it or choose **Start without it**. Load it, and your feedback is back. Points on entries that are gone are in the general feedback, and so are your edits of texts that have changed since: the page never puts an old wording into a changed text.
+When a page is built again from changed documents, it starts empty and offers the earlier draft of the same review id and round, until you load it or choose **Start without it**. Load it, and your feedback is back. Points on entries that are gone are in the general feedback, and so are your edits of texts that have changed since: the page never puts an old wording into a changed text. Verdicts and comments stay on their entries, so look again at the texts that have changed.
 
 ## Keys
 | Key | Action |
